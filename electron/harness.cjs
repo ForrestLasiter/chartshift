@@ -421,6 +421,69 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion }) {
     } catch (error) { return { pageError: String(error && error.stack || error) }; } })()`);
     if (report.hymns.pageError) throw new Error('hymn library checks failed: ' + report.hymns.pageError);
 
+    // What went wrong at church (December 2026): chords changed one by one
+    // in Check the chords must change on the page and be saved; all the
+    // chords can be selected and made bold; text pasted from Ultimate Guitar
+    // takes the page's style; Ctrl+S works while typing; the debug console opens.
+    report.church = await page(`(async () => { try {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const S = () => __editor.getState();
+      const idle = async () => { await sleep(100); for (let i = 0; i < 600 && document.querySelector('.busy'); i++) await sleep(50); await sleep(250); };
+      const dialog = () => document.querySelector('dialog[open]');
+      const press = (name, scope = document) => { const el = [...scope.querySelectorAll('button, [role=tab], [role=menuitem]')].find((x) => (x.getAttribute('aria-label') || x.textContent.trim()) === name); if (!el) throw new Error('no control named ' + name); el.click(); };
+      const menu = async (item) => { press('More file actions'); await sleep(200); press(item); await idle(); };
+      const type = (el, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); };
+      const key = (k, mods = {}, target = window) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
+      window.confirm = () => true;
+      const r = {};
+      await menu('Open the sample chart');
+      // Check the chords: change the first chord to A and save the song.
+      press('Chords'); await sleep(200);
+      press('Check the chords…'); await sleep(400);
+      const boxes = dialog().querySelectorAll('input');
+      r.firstWas = __editor.chordList()[0].text;
+      type(boxes[1], 'A'); await sleep(100);
+      r.saveLabel = [...dialog().querySelectorAll('button')].find((b) => b.textContent.startsWith('Save')).textContent;
+      [...dialog().querySelectorAll('button')].find((b) => b.textContent.startsWith('Save')).click(); await sleep(300);
+      r.changed = __editor.chordList()[0].text;
+      // Ctrl+S from inside a text field still saves.
+      const field = document.querySelector('.inspector input, .inspector select, input');
+      key('s', { ctrlKey: true }, field || window); await sleep(400);
+      type(dialog().querySelector('input'), 'Church check'); await sleep(100);
+      dialog().querySelector('form').requestSubmit(); await idle();
+      r.savedAs = S().savedAs;
+      const reopened = await window.chartshift.library.read('Church check');
+      r.reopenedBytes = reopened.data.byteLength;
+      await window.__openFile('Church check.chartshift', new Uint8Array(reopened.data)); await idle();
+      r.afterReopen = __editor.chordList()[0].text;
+      // All the chords, made bold at once.
+      __editor.selectChords(); await sleep(100);
+      r.selected = S().selection.size;
+      press('Bold'); await sleep(200);
+      r.boldChords = S().pages.flatMap((p) => p.pieces.filter((x) => x.chord)).map((x) => x.kind === 'text' && x.bold);
+      // Text pasted from a website lands in the page's style, chords and all.
+      __editor.select([]);
+      const data = new DataTransfer();
+      data.setData('text/plain', '[Bridge]' + String.fromCharCode(10) + 'C         G/B      Am7' + String.fromCharCode(10) + 'Here I am to worship');
+      document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      await sleep(300);
+      const pasted = S().pages[S().activePage].pieces.filter((p) => S().selection.has(p.id));
+      r.pasted = pasted.map((p) => [p.text, !!p.chord, p.bold, p.size]);
+      r.pasteStatus = S().status;
+      // Undo takes the paste away again.
+      key('z', { ctrlKey: true }); await sleep(200);
+      r.afterUndo = S().pages[S().activePage].pieces.filter((p) => pasted.some((q) => q.id === p.id)).length;
+      r.undoStatus = S().status;
+      // The debug console.
+      key('D', { ctrlKey: true, shiftKey: true }); await sleep(400);
+      r.debugTitle = dialog() && dialog().querySelector('h2').textContent;
+      r.debugLines = dialog() ? dialog().querySelectorAll('.debug-log li').length : 0;
+      if (dialog()) press('Close Debug console', dialog());
+      await sleep(200);
+      return r;
+    } catch (error) { return { pageError: String(error && error.stack || error) }; } })()`);
+    if (report.church.pageError) throw new Error('church checks failed: ' + report.church.pageError);
+
     // Navigation away from the app is refused.
     await page(`location.href = 'https://example.com/'; 0`).catch(() => {});
     await sleep(400);

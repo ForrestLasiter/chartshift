@@ -119,3 +119,63 @@ After 0.11.0, the I'll Fly Away photo (Brumley, 1932, four systems, page curled 
   - clef curl pieces joined;
   - a flat split from its stem.
   With them, all 8 staffs and the Bb key are found on that photo.
+
+## 2026-10-25: I'll Fly Away photo fixes applied (uncommitted)
+
+The parked photo-reader work (`F:\DEV\Claude\chartshift-wip\omr-wip-ill-fly-away.js`) is now in `src/lib/omr.js`, finished so that no test page reads worse (`node scripts/omr-score.mjs`, compared with 0.12.0). The photographed lead sheet improves (shapes photo 44 → 45 of 46, extras 3 → 0).
+
+What changed:
+
+- `bendOf` finds staffs in each strip with a five-line comb filter (lines against the gaps between them), at the slope that suits each staff. Positions are refined to a fraction of a pixel. A staff must be seen in a quarter of the strips, and the outlier filter follows each staff's slope.
+- Staff lines are found on a more sensitive copy of the ink (`lineInk`: darker than the paper nearby by 12%). This is because faint print falls below the page's single ink level. Notes and bends still use the usual copy.
+- `findLines` merges each row with its neighbours, judges rows against nearby lines, and bridges dashes.
+- A staff is followed outwards across gaps of up to one space.
+- A treble clef's curl that came away is joined back on. A flat split from its stem still counts as a flat.
+- A nearly square gap with fairly long strokes on both sides is not a hollow head.
+
+**I'll Fly Away photo:** all 8 staffs, B♭ key, right clefs and 4 systems. In 0.12.0 it found 4 staffs with the wrong key.
+
+**Still wrong there:**
+- the first chord of line 1;
+- small diamonds below the staff (D4);
+- some note-level errors not yet checked bar by bar.
+
+**Amazing Grace photo (IMG_4063):** 5 bars differ; most look better (alto E♭ in bar 6, bass ending on A♭). One bass note in the shadow changed from a half to a quarter note.
+
+Debug: `OMR_LINES=file.png node scripts/omr-debug.mjs ...` dumps the line copy.
+
+## 2026-12-06: fixes from using it at church (uncommitted until pushed)
+
+Forrest's notes after a Sunday: a debugger console; undo/redo and shortcuts; a transposing regression test against another app; a transpose that skipped chords; chords changed one by one in **Check the chords** that "didn't save"; selecting all chords to restyle them; and text pasted from Ultimate Guitar coming out bigger and bolder.
+
+- **Check the chords** only ever corrected what ChartShift *read*, so the page never changed. That was the lost work. Each chord now has **Reads as** (correct the reading) and **Change to** (change it on the page, re-typed like transposing: `ed.changeChords`). For typed songs it changes the words (chords matched by layout order = piece id order).
+- **Skipped chords**:
+  - `CHORD_RE` now knows `Maj7`, `ma7`, `6/9`, `alt`, `no3`.
+  - Transposing a chart first re-checks the page's words for chords (`rescanChords` on a copy, in the same undo step), so chords an older version did not recognise are changed too.
+  - Any chord that still cannot be read (`?`) is named in the status instead of being skipped silently.
+- **Regression test** `test/transpose.test.mjs`. Charts are in `test/fixtures/transposed/` as pairs: `name.up2.txt` plus `name.up2.expected.txt`, the latter from another app or checked by hand. Each is run through the typed, pasted and PDF/scan routes. To add a real chart that went wrong, drop a pair into that folder (public-domain words only; see its README). The test uses `test/helpers/fakeCanvas.mjs` so the editor's text measuring runs in Node.
+- **Undo/redo**:
+  - History steps now hold the page and the written song's text, so typed songs can be undone. Before, `setWrite` cleared the history, so transposing a typed song could not be undone.
+  - Typing within 1.5 s counts as one step. Steps are labelled; the status reads "Undone: …" and the buttons' tooltips name the step.
+  - Ctrl+Z/Y in the song editor box use this history.
+  - Ctrl+S now works while typing in any field. Saving, PDF and printing first finish a text box being typed in.
+- **Select all chords** (Chords tab, `ed.selectChords`):
+  - The text tools apply to chords. Chords that are still pictures from a scan are re-typed first (`ed.chordPicturesAsText`).
+  - Typed songs keep a `write.chordStyle` that survives layout (schema-checked in `cleanChordStyle`).
+  - Styling a selection no longer changes the default style for new text boxes, a likely source of "bigger and bolder" text.
+  - The text toolbar shows the selected text's style.
+- **Paste** (`src/lib/pasteText.js`, `src/editor/paste.js`): Ctrl+V and the Paste button now take text from other programs.
+  - **Chords above words** (Ultimate Guitar) become ChordPro, with each chord at its column snapped onto the word. Headings and tab blocks are kept, and no-break spaces and UG markup are cleaned.
+  - **Nothing open:** a new typed song, with "Title Chords by Artist" split into title and artist.
+  - **Typed song open:** the paste is added to the words.
+  - **PDF or scanned chart open:** text boxes in the page's own style. Size comes from the words' letter height, and a typewriter-style font is detected from even letter widths. Chords are separate pieces that transpose.
+  - Copy puts the selection's words on the system clipboard (IPC `clipboard:readText` / `clipboard:writeText`, since the page has no clipboard permission).
+- **Debug console** (More menu, Ctrl+Shift+D): `src/lib/debugLog.js` records every status message, console output and uncaught error.
+  - Shows app and song facts.
+  - Copy all / Save to a file (new save kind `log`).
+  - Developer tools (IPC `debug:devtools`).
+- Smoke checks added for all of the above (`report.church`).
+
+**Still to get from Forrest:**
+- the chart that skipped chords at church, so it can become a fixture;
+- where exactly the Ultimate Guitar text was pasted (onto a PDF chart, or into a typed song).

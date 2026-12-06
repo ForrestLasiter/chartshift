@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('chartshift', {
   openFile: call('file:open'),
   saveFile: call('file:save'),
   print: call('print'),
+  readClipboardText: call('clipboard:readText'),
+  writeClipboardText: call('clipboard:writeText'),
+  debug: { info: call('debug:info'), devtools: call('debug:devtools') },
   setDirty: (dirty) => ipcRenderer.send('dirty', dirty),
   setTitle: (title) => ipcRenderer.send('title', title),
   library: {

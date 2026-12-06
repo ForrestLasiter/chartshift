@@ -94,15 +94,28 @@ function ChordCrop({ entry, atlases }) {
   return <canvas ref={ref} className="crop" role="img" aria-label={`How this chord looks on the page (read as ${entry.text})`} />;
 }
 
+// Two things can be done to each chord here, and they are kept apart:
+// "Reads as" corrects what ChartShift read from a scan (the page does not
+// change), and "Change to" puts a different chord on the page.
 export function ChordReviewDialog({ editor, onClose }) {
   const chords = useMemo(() => editor.chordList(), [editor]);
+  const written = !!editor.getState().write;
   const [values, setValues] = useState(() => new Map(chords.map((c) => [c.key, c.text])));
+  const [changes, setChanges] = useState(() => new Map());
   const set = (key, value) => setValues((old) => new Map(old).set(key, value));
-  const invalid = chords.filter((c) => values.get(c.key) && !isChord(values.get(c.key)));
+  const setChange = (key, value) => setChanges((old) => new Map(old).set(key, value));
+  const invalid = chords.filter((c) => (values.get(c.key) && !isChord(values.get(c.key))) || (changes.get(c.key)?.trim() && !isChord(changes.get(c.key).trim())));
+  const changed = chords.filter((c) => changes.get(c.key)?.trim() && changes.get(c.key).trim() !== c.text).length;
   const apply = () => {
-    const edits = new Map();
-    for (const c of chords) if (values.get(c.key) !== c.text) edits.set(c.key, values.get(c.key).trim());
-    editor.reviewChords(edits);
+    const edits = new Map(), moves = new Map();
+    for (const c of chords) {
+      if (values.get(c.key) !== c.text) edits.set(c.key, values.get(c.key).trim());
+      const to = changes.get(c.key)?.trim();
+      if (to && to !== c.text) moves.set(c.key, to);
+    }
+    // Readings first, so a chord can be corrected and changed in one go.
+    if (edits.size) editor.reviewChords(edits);
+    if (moves.size) editor.changeChords(moves);
     onClose();
   };
   return (
@@ -110,22 +123,36 @@ export function ChordReviewDialog({ editor, onClose }) {
       footer={chords.length ? (
         <>
           <button type="button" className="btn outline" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn primary" onClick={apply} disabled={invalid.length > 0}>Save chords</button>
+          <button type="button" className="btn primary" onClick={apply} disabled={invalid.length > 0}>{changed ? `Save and change ${plural(changed, 'chord')} on the page` : 'Save'}</button>
         </>
       ) : <button type="button" className="btn primary" onClick={onClose}>Close</button>}>
       <div className="modal-body">
         {chords.length ? (
           <>
-            <p>Each picture is a chord from the page, next to what ChartShift read. Fix any that are wrong. Clear the box if it is not a chord at all.</p>
+            {written
+              ? <p>Every chord in the song. Type a new chord under <strong>Change to</strong> to change it on the page. (To change the key of the whole song, use Transpose on the Chords tab.)</p>
+              : <p>Each picture is a chord from the page. <strong>Reads as</strong> is what ChartShift read: fix it if it is wrong (clear it if it is not a chord); the page stays as it is. To put a <em>different</em> chord on the page, type it under <strong>Change to</strong>. (To change the key of the whole song, use Transpose instead.)</p>}
             <ul className="review">
-              {chords.map((c, i) => (
-                <li key={c.key}>
-                  <ChordCrop entry={c} atlases={editor.atlases} />
-                  <input type="text" value={values.get(c.key)} onChange={(e) => set(c.key, e.target.value)}
-                    aria-label={`Chord ${i + 1} of ${chords.length}, page ${c.pageIndex + 1}`}
-                    aria-invalid={!!values.get(c.key) && !isChord(values.get(c.key))} spellCheck={false} />
-                </li>
-              ))}
+              {chords.map((c, i) => {
+                const to = changes.get(c.key) || '';
+                return (
+                  <li key={c.key}>
+                    {written ? <strong className="review-name">{c.text}</strong> : <ChordCrop entry={c} atlases={editor.atlases} />}
+                    {!written && (
+                      <label className="review-field"><span aria-hidden="true">Reads as</span>
+                        <input type="text" value={values.get(c.key)} onChange={(e) => set(c.key, e.target.value)}
+                          aria-label={`Chord ${i + 1} of ${chords.length}, page ${c.pageIndex + 1}: reads as`}
+                          aria-invalid={!!values.get(c.key) && !isChord(values.get(c.key))} spellCheck={false} />
+                      </label>
+                    )}
+                    <label className="review-field"><span aria-hidden="true">Change to</span>
+                      <input type="text" value={to} placeholder={written ? c.text : ''} onChange={(e) => setChange(c.key, e.target.value)}
+                        aria-label={`Chord ${i + 1} of ${chords.length}, page ${c.pageIndex + 1}: change to (leave empty to keep ${values.get(c.key) || c.text})`}
+                        aria-invalid={!!to.trim() && !isChord(to.trim())} spellCheck={false} />
+                    </label>
+                  </li>
+                );
+              })}
             </ul>
             {invalid.length > 0 && <p className="error" role="alert">{plural(invalid.length, 'box')}{invalid.length === 1 ? ' is' : 'es are'} not a chord name (outlined in red). Fix or clear {invalid.length === 1 ? 'it' : 'them'}.</p>}
           </>

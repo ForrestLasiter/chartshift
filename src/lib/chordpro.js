@@ -143,7 +143,10 @@ function wrapLine(line, maxWidth) {
  * options.columns: 2 sets the words in two columns under the header, which
  * fits about twice as much on a page. Lines too wide for a column are wrapped.
  */
-export function layoutChordPro(song, ids, { diagrams = null, columns = 1 } = {}) {
+export function layoutChordPro(song, ids, { diagrams = null, columns = 1, chordStyle = null } = {}) {
+  // How the chords look: bold and blue unless the song says otherwise.
+  const chordLook = { bold: true, color: CHORD_COLOR, ...(chordStyle || {}) };
+  const chordRise = Math.max(14, (chordLook.size || 12) * 1.15);
   const count = columns === 2 ? 2 : 1;
   const columnWidth = (PAGE.w - 2 * PAGE.margin - (count - 1) * GUTTER) / count;
   const pages = [];
@@ -249,11 +252,11 @@ export function layoutChordPro(song, ids, { diagrams = null, columns = 1 } = {})
           const prefix = textWidth(part.lyric.slice(0, chord.index));
           let x = Math.max(left() + (chord.index ? prefix : 0), minX);
           // A row of chords with no words wraps when it reaches the column's edge.
-          if (!part.lyric.trim() && x > left() && x + textWidth(chord.name) > left() + columnWidth) { y += 15; room(16); x = left(); }
-          const piece = add(chord.name, x, y, { bold: true, color: CHORD_COLOR, ...(isChord(chord.name) ? { chord: true } : null) });
+          if (!part.lyric.trim() && x > left() && x + textWidth(chord.name) > left() + columnWidth) { y += chordRise + 1; room(16); x = left(); }
+          const piece = add(chord.name, x, y, { ...chordLook, ...(isChord(chord.name) ? { chord: true } : null) });
           minX = x + piece.w + 5;
         }
-        y += 14;
+        y += chordRise;
       }
       if (part.lyric.trim()) { add(part.lyric, left(), y, {}); y += 17; }
       else if (hasChords) y += 3;

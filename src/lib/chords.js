@@ -10,8 +10,10 @@ const FLAT_MAJOR = new Set([5, 10, 3, 8, 1, 6]);
 const FLAT_MINOR = new Set([2, 7, 0, 5, 10, 3]);
 
 const NOTE = '[A-G](?:#|b|♯|♭)?';
+// The quality: "maj7", "Maj7", "ma7", "m7b5", "sus4", "add9", "7alt", "no3",
+// "6/9" (a slash followed by a number is part of the chord, not a bass note).
 const CHORD_RE = new RegExp(
-  `^(${NOTE})((?:maj|min|dim|aug|sus|add|m|M|\\+|-|°|ø|Δ|[0-9]|#|b|♯|♭|\\(|\\))*)(?:/(${NOTE}))?$`,
+  `^(${NOTE})((?:maj|Maj|MAJ|ma|min|Min|dim|aug|sus|Sus|add|Add|alt|no|omit|m|M|\\+|-|°|ø|Δ|/(?=[0-9])|[0-9]|#|b|♯|♭|\\(|\\))*)(?:/(${NOTE}))?$`,
 );
 // Things that sit on a chord line without being chords.
 const NEUTRAL_RE = /^(\||\|\||:\||\|:|%|-|–|x\d+|\d+x|\(x\d+\)|N\.?C\.?|\/+|\.+)$/i;

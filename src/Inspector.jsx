@@ -120,7 +120,9 @@ function Chords({ editor, state, onReadText, onReview, onRescan, onReadMusic }) 
           </div>
         )}
         {!written && <button type="button" className="btn outline block" onClick={onRescan} title="Look through the page again for chords and update the list">Rescan for chords</button>}
-        {!written && <button type="button" className="btn outline block" onClick={onReview} disabled={none}>Check the chords…</button>}
+        <button type="button" className="btn outline block" onClick={onReview} disabled={none} title="See every chord, correct what was read, or change chords on the page one by one">Check the chords…</button>
+        <button type="button" className="btn outline block" onClick={editor.selectChords} disabled={none} title="Selects every chord on every page, so you can make them bold, bigger or another colour at once">Select all chords</button>
+        {!none && <p className="muted">Then change their style with the text tools above the page{written ? '' : ' (chords from a scan are re-typed so they can change)'}.</p>}
         {!written && (
           <>
             <button type="button" className="btn outline block" onClick={onReadMusic}><Icon name="music" />Read sheet music…</button>

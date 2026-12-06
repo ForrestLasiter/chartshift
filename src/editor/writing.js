@@ -1,7 +1,8 @@
 // Written songs: the page is laid out from the song's text (lyrics with
 // [chords], headings on their own lines) and is laid out again whenever the
 // text or its header facts change. `state.write` holds
-//   { meta: { title, artist, key, tempo, time, capo }, text, diagrams, drafts }
+//   { meta: { title, artist, key, tempo, time, capo }, text, diagrams, drafts,
+//     chordStyle: { bold, italic, size, color, font } (how the chords are set) }
 import { layoutChordPro, parseChordPro } from '../lib/chordpro.js';
 import { EMPTY_META, mapChords, transposeText } from '../lib/songtext.js';
 import { keyFromNames, keyName, noteName, parseKey, prefersFlats, toNashville } from '../lib/chords.js';
@@ -17,7 +18,7 @@ export function layoutWritten(write, ids, pageIds = []) {
     title: meta.title, subtitle: meta.artist, key: meta.key, time: meta.time, capo: meta.capo,
     tempo: meta.tempo ? `${meta.tempo} bpm` : '',
   });
-  const pages = layoutChordPro(song, ids, { diagrams: write.diagrams || null, columns: write.columns === 2 ? 2 : 1 });
+  const pages = layoutChordPro(song, ids, { diagrams: write.diagrams || null, columns: write.columns === 2 ? 2 : 1, chordStyle: write.chordStyle || null });
   pages.forEach((page, i) => { if (pageIds[i] != null) page.id = pageIds[i]; });
   return pages;
 }
@@ -34,16 +35,31 @@ export function installWriting(ed) {
     ed.setDoc({ pages, atlases: [], ids, name: name || write.meta.title || 'Untitled song', savedAs, baseVersion, write, status: status || 'New song. Type the words on the Write tab; put chords in [square brackets].' });
   };
 
+  // Typing is one undo step per pause, not one per letter.
+  let lastTyping = 0;
+
   /** Changes the song's text, facts or options and lays the page out again. */
   ed.setWrite = (patch, status) => {
     const current = state().write;
     if (!current) return;
     const write = { ...current, ...patch, meta: { ...current.meta, ...(patch.meta || {}) } };
     const pages = layoutWritten(write, ed.ids, state().pages.map((p) => p.id));
-    // The page now comes from the text again, so earlier page edits no longer apply.
-    ed.clearHistory();
+    // An undo step brings back the text and the page as they were.
+    const typing = !status && Object.keys(patch).every((k) => k === 'text' || k === 'meta');
+    const now = Date.now();
+    if (!typing || now - lastTyping > 1500) ed.pushHistory(status || 'Typing');
+    lastTyping = typing ? now : 0;
     const naming = !state().savedAs && patch.meta && 'title' in patch.meta ? { name: write.meta.title || 'Untitled song' } : null;
     ed.set({ write, pages, selection: new Set(), editing: null, dirty: true, layoutEdited: false, activePage: Math.min(state().activePage, pages.length - 1), ...naming, ...(status ? { status } : null) });
+  };
+
+  /** How the song's chords are set (bold, size, colour, font); kept with the song. */
+  ed.setChordStyle = (patch) => {
+    const write = state().write;
+    if (!write) return;
+    const chordStyle = { ...(write.chordStyle || {}), ...patch };
+    ed.setWrite({ chordStyle }, 'Changed the style of all the chords.');
+    ed.set({ selection: new Set(state().pages.flatMap((page) => page.pieces.filter((p) => p.kind === 'text' && p.chord).map((p) => p.id))) });
   };
 
   /** The song's key: the one written in its facts, or else guessed from its first chord. */

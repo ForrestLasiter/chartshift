@@ -329,6 +329,18 @@ details.more > .stack { padding-top: var(--s2); }
 .review { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); }
 .review li { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); }
 .review input { width: 100%; }
+.review-field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.review-field input { font-weight: 400; }
+.review-name { font-size: 16px; }
+
+/* Debug console */
+.debug-facts { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-2); }
+.debug-log { list-style: none; margin: 0; padding: 6px; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); font: 12px/1.45 Consolas, "Courier New", monospace; background: var(--surface-2); }
+.debug-log li { display: grid; grid-template-columns: 64px 56px 1fr; gap: 8px; padding: 1px 2px; }
+.debug-log time, .debug-level { color: var(--text-2); }
+.debug-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.debug-warn .debug-level { color: #8a5300; font-weight: 650; }
+.debug-error .debug-level, .debug-error .debug-text { color: var(--danger); font-weight: 650; }
 .crop { max-width: 100%; height: 34px; object-fit: contain; align-self: flex-start; }
 
 /* Write tab */

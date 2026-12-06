@@ -8,10 +8,13 @@ import { Icon, Logo } from './icons.jsx';
 import { IconButton, Menu, Segmented } from './ui.jsx';
 import { ChordReviewDialog, ConflictDialog, LibraryDialog, NameDialog, NewSongDialog, PrintPreviewDialog } from './dialogs.jsx';
 import { HymnDialog } from './HymnDialog.jsx';
+import { DebugDialog } from './DebugDialog.jsx';
+import { log } from './lib/debugLog.js';
 import { importPdf, importImage } from './lib/importer.js';
 import { loadProject, saveProject } from './lib/project.js';
 import { exportPdf, exportSetlistPdf, printImages } from './lib/exporter.js';
-import { exportChordPro } from './lib/chordpro.js';
+import { exportChordPro, headingOf } from './lib/chordpro.js';
+import { pastedSongText } from './lib/pasteText.js';
 import { joinChordPro, splitChordPro } from './lib/songtext.js';
 import { newWrite } from './editor/writing.js';
 import { renderPageCanvas } from './lib/render.js';
@@ -51,6 +54,8 @@ export function App() {
   // Exposed for development and for the test harness (/?debug).
   if (import.meta.env.DEV || new URLSearchParams(location.search).has('debug')) window.__editor = editor;
   const state = useEditorState(editor);
+  // Every status message goes into the debug console's log.
+  useEffect(() => { if (state.status) log('status', state.status); }, [state.status]);
   const workspace = useRef(null);
   // 'library' | 'review' | 'saveName', or { type: 'conflict' | 'print', ... }
   const [dialog, setDialog] = useState(null);
@@ -203,6 +208,8 @@ export function App() {
   }), [editor, run, recovery]);
 
   const saveSong = useCallback((saveAs = false) => {
+    // A text box still being typed in is part of what is saved.
+    if (editor.getState().editing) editor.endEdit();
     const st = editor.getState();
     if (!st.pages) return;
     if (st.savedAs && !saveAs) writeSong(st.savedAs, { expect: st.baseVersion });
@@ -210,6 +217,7 @@ export function App() {
   }, [editor, writeSong]);
 
   const savePdf = useCallback(() => run('Making PDF…', async (progress) => {
+    if (editor.getState().editing) editor.endEdit();
     const st = editor.getState();
     const data = await exportPdf(st.pages, editor.atlases, progress);
     const saved = await platform.saveFile({ kind: 'pdf', suggestedName: `${st.name || 'Untitled'}.pdf`, data });
@@ -234,6 +242,7 @@ export function App() {
   const requestPrint = useCallback((docs, label) => setDialog({ type: 'print', docs, label }), []);
 
   const print = useCallback(() => {
+    if (editor.getState().editing) editor.endEdit();
     const st = editor.getState();
     if (st.pages) requestPrint([{ pages: st.pages, atlases: editor.atlases }], 'Song');
   }, [editor, requestPrint]);
@@ -256,6 +265,36 @@ export function App() {
     startWritten(newWrite({ ...meta, artist: meta.artist || credit }, text), hymn.title,
       `Opened “${hymn.title}”${number ? ` (No. ${number} in ${book})` : ''} from the free hymn library (${hymn.source}, ${hymn.credit.toLowerCase() === 'public domain' ? 'public domain' : hymn.credit}). Change its key on the Write tab.`);
   }, [startWritten, confirmDiscard]);
+
+  // Song text pasted from another program (see the paste handler below).
+  const pasteSongText = useCallback((text) => {
+    const st = editor.getState();
+    if (st.write) {
+      const added = pastedSongText(text);
+      editor.setWrite({ text: `${st.write.text.replace(/\s+$/, '')}${st.write.text.trim() ? '\n\n' : ''}${added}` }, 'Pasted at the end of the song, with the chords put into the words. Check where they landed.');
+      return;
+    }
+    if (st.pages) { editor.pasteTextOnPage(text); return; }
+    // Nothing open: the pasted song becomes a new typed song. Ultimate Guitar's
+    // first line is often "Title Chords by Artist".
+    const body = pastedSongText(text).split('\n');
+    const first = body[0]?.trim() || '';
+    const titled = first && !headingOf(first) && !/\[/.test(first) && first.length <= 80;
+    const credit = titled ? first.match(/^(.*?)\s+(?:chords|tabs?|ukulele chords)?\s*by\s+(.+)$/i) : null;
+    const meta = titled ? { title: credit ? credit[1] : first, artist: credit ? credit[2] : '' } : {};
+    if (titled) body.shift();
+    startWritten(newWrite(meta, body.join('\n').replace(/^\n+/, '')), meta.title || 'Pasted song',
+      'Made a song from the pasted text, with the chords put into the words. Check where they landed.');
+  }, [editor, startWritten]);
+
+  // The toolbar's Paste: whatever was copied last, here or in another program.
+  const pasteButton = useCallback(async () => {
+    const text = await platform.readClipboardText();
+    const ours = editor.clipboard?.length && (!text || text === editor.clipboardText);
+    if (ours) return editor.paste();
+    if (text && text.trim()) return pasteSongText(text);
+    editor.set({ status: 'There is nothing to paste. Copy something first.' });
+  }, [editor, pasteSongText]);
 
   const newSong = useCallback((meta) => {
     setDialog(null);
@@ -514,12 +553,20 @@ export function App() {
   useEffect(() => {
     const onKey = (e) => {
       const tag = e.target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.closest?.('dialog')) return;
-      const st = editor.getState();
-      if (st.busy) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const done = () => e.preventDefault();
+      const st = editor.getState();
+      if (e.target.closest?.('dialog')) return;
+      // Typing in a box: only Save (and the debug console) reach the app; the
+      // box keeps its own copy, paste and undo.
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        if (mod && key === 's' && st.pages && !st.busy) { done(); saveSong(e.shiftKey); }
+        else if (mod && e.shiftKey && key === 'd') { done(); setDialog('debug'); }
+        return;
+      }
+      if (st.busy) return;
+      if (mod && e.shiftKey && key === 'd') { done(); setDialog('debug'); return; }
       if (mod && key === 'o') { done(); open(); return; }
       if (mod && key === 'n') { done(); if (confirmDiscard()) setDialog('newSong'); return; }
       if (mod && key === 'h') { done(); setDialog('hymns'); return; }
@@ -531,9 +578,8 @@ export function App() {
         else if (key === 'p') { done(); print(); }
         else if (key === 'z') { done(); if (e.shiftKey) editor.redo(); else editor.undo(); }
         else if (key === 'y') { done(); editor.redo(); }
-        else if (key === 'c') { done(); editor.copy(); }
-        else if (key === 'x') { done(); editor.cut(); }
-        else if (key === 'v') { done(); editor.paste(); }
+        // Copy, cut and paste arrive as the browser's own events (below), so
+        // text from other programs can be pasted too.
         else if (key === 'd') { done(); editor.duplicateSelection(); }
         else if (key === 'a') { done(); editor.selectAll(); }
         else if (key === '=' || key === '+') { done(); stepZoom(1); }
@@ -561,9 +607,51 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [editor, open, saveSong, savePdf, print, stepZoom, confirmDiscard]);
 
-  const selectedText = hasDoc && pages.some((page) => page.pieces.some((p) => p.kind === 'text' && selection.has(p.id)));
+  // Copy, cut and paste. Pieces copied in ChartShift paste as pieces; text
+  // from anywhere else (a song copied from Ultimate Guitar) becomes a typed
+  // song, goes into the song being typed, or lands on the page in its style.
+  useEffect(() => {
+    const typing = (e) => { const tag = e.target.tagName; return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target.isContentEditable || e.target.closest?.('dialog'); };
+    const onCopy = (e) => {
+      if (typing(e)) return;
+      const st = editor.getState();
+      if (!st.pages || !st.selection.size) return;
+      e.preventDefault();
+      editor.copy();
+      // The words of what was copied, for other programs, and a mark that tells our own paste it is pieces.
+      editor.clipboardText = editor.selectedText();
+      e.clipboardData.setData('text/plain', editor.clipboardText);
+      e.clipboardData.setData('application/x-chartshift-pieces', '1');
+      if (e.type === 'cut') editor.deleteSelection();
+    };
+    const onPaste = (e) => {
+      if (typing(e)) return;
+      const st = editor.getState();
+      if (st.busy) return;
+      const data = e.clipboardData;
+      const text = data.getData('text/plain');
+      if (data.types.includes('application/x-chartshift-pieces') || (!text && editor.clipboard)) {
+        e.preventDefault();
+        if (st.pages) editor.paste();
+        return;
+      }
+      if (!text.trim()) return;
+      e.preventDefault();
+      pasteSongText(text);
+    };
+    window.addEventListener('copy', onCopy);
+    window.addEventListener('cut', onCopy);
+    window.addEventListener('paste', onPaste);
+    return () => { window.removeEventListener('copy', onCopy); window.removeEventListener('cut', onCopy); window.removeEventListener('paste', onPaste); };
+  }, [editor, pasteSongText]);
+
+  // Text boxes, or chords (even ones that are still pictures from a scan: styling re-types them).
+  const selectedText = hasDoc && pages.some((page) => page.pieces.some((p) => (p.kind === 'text' || (p.kind === 'clip' && p.chord)) && selection.has(p.id)));
   const showText = hasDoc && (state.tool === 'text' || state.editing || selectedText);
-  const style = state.textStyle;
+  // The text tools show the style of the selected text (or the box being
+  // typed in); with nothing selected, the style new text boxes will get.
+  const firstSelected = hasDoc && !state.editing ? pages.flatMap((page) => page.pieces).find((p) => p.kind === 'text' && selection.has(p.id)) : null;
+  const style = state.editing ? state.editing.piece : firstSelected || state.textStyle;
   const none = !selection.size;
 
   const docState = !hasDoc ? '' : state.dirty ? 'Unsaved changes' : state.savedAs ? 'Saved in library' : 'Not saved to the library yet';
@@ -601,6 +689,7 @@ export function App() {
             { label: 'Export as ChordPro (.cho)', icon: 'music', disabled: !hasDoc, onSelect: saveChordPro },
             { label: 'Open the sample chart', icon: 'page', onSelect: openSample },
             { label: 'Check for updates…', icon: 'update', onSelect: () => setDialog('update') },
+            { label: 'Debug console…', icon: 'alert', shortcut: 'Ctrl+Shift+D', onSelect: () => setDialog('debug') },
           ]} />
         </div>
       </header>
@@ -608,8 +697,8 @@ export function App() {
       {hasDoc && (
         <div className="toolbar" role="toolbar" aria-label="Editing">
           <div className="cluster">
-            <IconButton icon="undo" label="Undo" hint="Undo (Ctrl+Z)" onClick={editor.undo} disabled={!state.canUndo} />
-            <IconButton icon="redo" label="Redo" hint="Redo (Ctrl+Y)" onClick={editor.redo} disabled={!state.canRedo} />
+            <IconButton icon="undo" label="Undo" hint={`Undo${state.undoLabel ? `: ${state.undoLabel}` : ''} (Ctrl+Z)`} onClick={editor.undo} disabled={!state.canUndo} />
+            <IconButton icon="redo" label="Redo" hint={`Redo${state.redoLabel ? `: ${state.redoLabel}` : ''} (Ctrl+Y or Ctrl+Shift+Z)`} onClick={editor.redo} disabled={!state.canRedo} />
           </div>
           <span className="divider" aria-hidden="true" />
           <Segmented label="Tool" options={TOOLS} value={state.tool} onChange={(tool) => editor.set({ tool })} />
@@ -617,8 +706,13 @@ export function App() {
             options={LEVELS.map((id, i) => ({ id, label: id[0].toUpperCase() + id.slice(1), help: `${LEVEL_HELP[id]} (${i + 1})` }))} />
           <span className="divider" aria-hidden="true" />
           <div className="cluster">
-            <IconButton icon="copy" label="Copy" hint="Copy (Ctrl+C)" onClick={editor.copy} disabled={none} />
-            <IconButton icon="paste" label="Paste" hint="Paste onto the current page (Ctrl+V)" onClick={editor.paste} />
+            <IconButton icon="copy" label="Copy" hint="Copy (Ctrl+C)" disabled={none} onClick={() => {
+              editor.copy();
+              // Its words go to the clipboard too, for other programs (and so Paste knows what was copied last).
+              editor.clipboardText = editor.selectedText();
+              platform.writeClipboardText(editor.clipboardText);
+            }} />
+            <IconButton icon="paste" label="Paste" hint="Paste onto the current page (Ctrl+V). Text copied from a website (Ultimate Guitar) takes the page's style." onClick={pasteButton} />
             <IconButton icon="duplicate" label="Duplicate" hint="Duplicate (Ctrl+D)" onClick={editor.duplicateSelection} disabled={none} />
             <IconButton icon="trash" label="Delete" hint="Delete (Del)" onClick={editor.deleteSelection} disabled={none} />
           </div>
@@ -720,6 +814,7 @@ export function App() {
       )}
       {dialogType === 'newSong' && <NewSongDialog onCreate={newSong} onClose={() => setDialog(null)} />}
       {dialogType === 'hymns' && <HymnDialog onOpen={openHymn} onClose={() => setDialog(null)} />}
+      {dialogType === 'debug' && <DebugDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialogType === 'review' && <ChordReviewDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialogType === 'saveName' && (
         <NameDialog title="Save song" label="Song name" initial={state.name || 'Untitled'} action="Save to library"

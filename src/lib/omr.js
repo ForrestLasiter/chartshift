@@ -60,7 +60,7 @@ function inkOf(v) {
 
 // Running maximum (or minimum) over 2r+1 values along rows or columns.
 function sweep(src, W, H, r, horizontal, max) {
-  const out = new Uint8Array(src.length);
+  const out = new src.constructor(src.length);
   const len = horizontal ? W : H, lines = horizontal ? H : W;
   const step = horizontal ? 1 : W, next = horizontal ? W : 1;
   const queue = new Int32Array(len);
@@ -99,15 +99,15 @@ function inkAgainst(v, paper) {
 }
 
 // Long horizontal strokes in one row: calls back (start, end) for each run of
-// ink at least `min` long. Gaps of a pixel or two (paper grain, a worn line)
-// do not break a run.
-function eachLongRun(ink, W, y, min, fn) {
+// ink at least `min` long. Gaps of up to `gap` pixels (paper grain, a worn
+// line) do not break a run.
+function eachLongRun(ink, W, y, min, fn, gap = 2) {
   const o = y * W;
   let start = -1, last = -1;
   for (let x = 0; x <= W; x++) {
     const on = x < W && ink[o + x];
     if (on) { if (start < 0) start = x; last = x; continue; }
-    if (start >= 0 && x - last > 2) {
+    if (start >= 0 && x - last > gap) {
       if (last - start + 1 >= min) fn(start, last + 1);
       start = -1;
     }
@@ -159,46 +159,58 @@ function bendOf(ink, W, H, period) {
   for (let k = 0; k < strips; k++) {
     const x0 = Math.round(k * width), x1 = Math.round((k + 1) * width);
     const xc = (x0 + x1) / 2;
-    // Within a strip the lines can still slope (a strongly bowed page), so
-    // the strip is tried at a few slopes and the one that gives the sharpest
-    // lines is used; heights are then as at the strip's middle.
-    let amount = null, sharpest = -1;
-    for (let t = -0.06; t <= 0.0601; t += 0.01) {
-      const rows = new Float64Array(H);
+    // Within a strip the lines can still slope (a strongly bowed page), and
+    // not all alike: a photo taken at an angle tilts the staffs near the
+    // camera more than the far ones. So the strip is tried at a few slopes,
+    // the staffs are looked for at each, and every staff keeps the slope that
+    // shows it most clearly; heights are as at the strip's middle.
+    const candidates = [];
+    for (let t = -0.08; t <= 0.0801; t += 0.01) {
+      const amount = new Float64Array(H);
       for (let x = x0; x < x1; x++) {
         const shift = Math.round((x - xc) * t);
-        for (let y = Math.max(0, shift); y < Math.min(H, H + shift); y++) if (ink[y * W + x]) rows[y - shift]++;
+        for (let y = Math.max(0, shift); y < Math.min(H, H + shift); y++) if (ink[y * W + x]) amount[y - shift]++;
       }
-      let sum = 0;
-      for (let y = 0; y < H; y++) sum += rows[y] * rows[y];
-      if (sum > sharpest) { sharpest = sum; amount = rows; }
-    }
-    let max = 0;
-    for (let y = 0; y < H; y++) if (amount[y] > max) max = amount[y];
-    const lines = [];
-    let cur = null;
-    for (let y = 0; y < H; y++) {
-      if (amount[y] >= Math.max(0.45 * max, 0.3 * (x1 - x0))) {
-        if (cur && y - cur.y1 <= 2) { cur.y1 = y; cur.sum += amount[y] * y; cur.w += amount[y]; }
-        else { cur = { y0: y, y1: y, sum: amount[y] * y, w: amount[y] }; lines.push(cur); }
-      }
-    }
-    const ys = lines.map((L) => L.sum / L.w);
-    // Every run of five evenly spaced lines is a candidate; where they
-    // overlap (a row of notes or a line of words can look like a sixth
-    // line), the five strongest lines win.
-    const candidates = [];
-    for (let i = 0; i + 4 < ys.length; i++) {
-      const gaps = [1, 2, 3, 4].map((j) => ys[i + j] - ys[i + j - 1]);
-      const mean = (ys[i + 4] - ys[i]) / 4;
-      if (gaps.every((g) => g > 0.75 * mean && g < 1.25 * mean) && mean > 0.85 * period && mean < 1.2 * period) {
-        candidates.push({ mid: (ys[i] + ys[i + 4]) / 2, mean, strength: lines.slice(i, i + 5).reduce((sum, L) => sum + L.w, 0) });
+      // A staff is five evenly spaced rows of ink with paper between them,
+      // so each height and spacing is scored as a comb: ink on the five
+      // lines against ink halfway between them. Clutter (a clef, a key, a
+      // word) fills the gaps as well and scores low; a faint or dashed
+      // staff still stands out from its own gaps.
+      const peak = new Float64Array(H);
+      for (let y = 1; y < H - 1; y++) peak[y] = Math.max(amount[y - 1], amount[y], amount[y + 1]);
+      const floor = 0.15 * (x1 - x0);
+      for (let sp = Math.max(4, Math.round(0.7 * period)); sp <= 1.5 * period; sp++) {
+        for (let y = 2 * sp + 1; y < H - 2 * sp - 1; y++) {
+          let on = 0, off = 0, weakest = Infinity;
+          for (let k = -2; k <= 2; k++) {
+            const v = peak[y + k * sp];
+            on += v;
+            if (v < weakest) weakest = v;
+          }
+          if (weakest < floor) continue;
+          for (let k = -2; k < 2; k++) off += amount[y + Math.round((k + 0.5) * sp)];
+          const strength = on / 5 - off / 4;
+          if (strength < floor || off / 4 > 0.5 * (on / 5)) continue;
+          candidates.push({ mid: y, mean: sp, strength, amount });
+        }
       }
     }
     candidates.sort((a, b) => b.strength - a.strength);
-    const staffs = [];
-    for (const c of candidates) if (!staffs.some((m) => Math.abs(m - c.mid) < 4.5 * c.mean)) staffs.push(c.mid);
-    staffs.sort((a, b) => a - b);
+    const chosen = [];
+    for (const c of candidates) if (!chosen.some((m) => Math.abs(m.mid - c.mid) < 4.5 * c.mean)) chosen.push(c);
+    // The comb works in whole pixels; each line's own centre (the middle of
+    // its ink) places the staff to a fraction of a pixel, so a straight page
+    // does not seem to wobble from strip to strip.
+    const staffs = chosen.map(({ mid, mean, amount }) => {
+      let sum = 0;
+      for (let k = -2; k <= 2; k++) {
+        const y = mid + k * mean;
+        let w = 0, at = 0;
+        for (let d = -2; d <= 2; d++) { const v = amount[y + d] || 0; w += v; at += v * (y + d); }
+        sum += w ? at / w - k * mean : mid;
+      }
+      return sum / 5;
+    }).sort((a, b) => a - b);
     found.push({ x: (x0 + x1) / 2, staffs });
   }
   // Follow each staff outwards from the strip that shows the most of them.
@@ -214,7 +226,7 @@ function bendOf(ink, W, H, period) {
         let best = -1;
         // A staff drifts gradually: the further from the last strip it was
         // seen in, the more it may have moved.
-        const reach = 0.5 * period + 0.04 * Math.abs(found[k].x - last[i].x);
+        const reach = 0.5 * period + 0.08 * Math.abs(found[k].x - last[i].x);
         found[k].staffs.forEach((y, j) => { if (!taken.has(j) && Math.abs(y - last[i].y) < reach && (best < 0 || Math.abs(y - last[i].y) < Math.abs(found[k].staffs[best] - last[i].y))) best = j; });
         if (best < 0) return;
         taken.add(best);
@@ -224,18 +236,26 @@ function bendOf(ink, W, H, period) {
       });
     }
   }
-  // A bend changes smoothly; a point far from its neighbours is a staff
-  // picked from the wrong five lines (a ledger line, a beam) and is dropped.
+  // A bend changes smoothly; a point far off the line through its
+  // neighbours is a staff picked from the wrong five lines (a ledger line, a
+  // beam) and is dropped. The line, not their mean height: a staff in a
+  // photo taken at an angle can slope steadily all the way across.
   for (const chain of chains) {
     for (let round = 0; round < 2; round++) {
       const keep = chain.filter((p, i) => {
-        const near = chain.slice(Math.max(0, i - 2), i).concat(chain.slice(i + 1, i + 3)).map((q) => q.y).sort((a, b) => a - b);
-        return near.length < 2 || Math.abs(p.y - near[near.length >> 1]) <= 0.35 * period;
+        const near = chain.slice(Math.max(0, i - 2), i).concat(chain.slice(i + 1, i + 3));
+        if (near.length < 2) return true;
+        const mx = near.reduce((sum, q) => sum + q.x, 0) / near.length, my = near.reduce((sum, q) => sum + q.y, 0) / near.length;
+        const sxx = near.reduce((sum, q) => sum + (q.x - mx) ** 2, 0);
+        const t = sxx ? near.reduce((sum, q) => sum + (q.x - mx) * (q.y - my), 0) / sxx : 0;
+        return Math.abs(p.y - (my + t * (p.x - mx))) <= 0.35 * period;
       });
       chain.splice(0, chain.length, ...keep);
     }
   }
-  const usable = chains.filter((c) => c.length >= 2);
+  // A staff seen in only a strip or two is more likely a line of words or a
+  // row of beams than a staff, and would bend the page around it.
+  const usable = chains.filter((c) => c.length >= Math.max(2, strips / 4));
   if (!usable.length) return null;
   // Where each staff is at column x (carrying on at the same slope beyond
   // its ends, where crowded clefs or the last notes hid it), and its height
@@ -323,21 +343,36 @@ function hRun(img, W, x, y) {
 // Rows that are mostly long horizontal strokes, merged into lines.
 function findLines(ink, W, H, space) {
   const minRun = Math.max(20, Math.round(3 * space));
+  // Faint lines in a photo come out dashed; a gap of a quarter space is
+  // still the same line (the letters of a word are not that evenly joined
+  // over three spaces).
+  const gap = Math.max(2, Math.round(space / 4));
+  // A line that waves by a pixel (a photo) is in no single row from end to
+  // end, so each row is taken together with the rows either side of it.
+  const thick = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      thick[i] = ink[i] | (y > 0 ? ink[i - W] : 0) | (y < H - 1 ? ink[i + W] : 0);
+    }
+  }
   const amount = new Float64Array(H), from = new Int32Array(H).fill(W), to = new Int32Array(H).fill(-1);
   for (let y = 0; y < H; y++) {
-    eachLongRun(ink, W, y, minRun, (start, end) => {
+    eachLongRun(thick, W, y, minRun, (start, end) => {
       amount[y] += end - start;
       if (start < from[y]) from[y] = start;
       if (end - 1 > to[y]) to[y] = end - 1;
-    });
+    }, gap);
   }
+  // A line is judged against the strongest line nearby (the far staffs in
+  // a photo print fainter) and, more loosely, against the whole page.
   let max = 0;
   for (let y = 0; y < H; y++) if (amount[y] > max) max = amount[y];
-  const limit = Math.max(max * 0.3, minRun * 2);
+  const nearMax = sweep(amount, 1, H, Math.round(5 * space), false, true);
   const lines = [];
   let cur = null;
   for (let y = 0; y < H; y++) {
-    if (amount[y] >= limit) {
+    if (amount[y] >= Math.max(0.3 * nearMax[y], 0.15 * max, minRun * 2)) {
       if (cur && y - cur.y1 <= 1) {
         cur.y1 = y; cur.sum += amount[y] * y; cur.weight += amount[y];
         cur.x0 = Math.min(cur.x0, from[y]); cur.x1 = Math.max(cur.x1, to[y]);
@@ -472,14 +507,25 @@ export function readMusic(img, { debug = false } = {}) {
     for (let i = 0; i < paper.length; i++) if (paper[i] - darkest[i] > 30) paper[i] = darkest[i];
     raw = inkAgainst(grey, paper);
   }
-  const slope = estimateSlope(raw, W, H);
+  // Staff lines are found on a more forgiving copy: faint print (a photo's
+  // washed-out corner) can fall below the page's one ink level and leave
+  // the lines in dashes, while compared with the paper around it, it is
+  // still clearly darker. The notes are read from the usual copy.
+  let lineRaw = raw;
+  if (!photo) {
+    lineRaw = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) lineRaw[i] = raw[i] | (grey[i] < paper[i] - Math.max(18, 0.12 * paper[i]) ? 1 : 0);
+  }
+  const slope = estimateSlope(lineRaw, W, H);
   let ink = straightened(raw, W, H, slope);
+  let lineInk = lineRaw === raw ? ink : straightened(lineRaw, W, H, slope);
   // Twice: the second pass straightens what the first left a little bent.
   const bends = [];
   for (let pass = 0; pass < 2; pass++) {
     const bend = bendOf(ink, W, H, lineMetrics(ink, W, H).period);
     if (!bend) break;
     ink = unbent(ink, W, H, bend);
+    lineInk = lineRaw === raw ? ink : unbent(lineInk, W, H, bend);
     bends.push(bend);
   }
   // Back from the straightened picture to the page.
@@ -489,16 +535,18 @@ export function readMusic(img, { debug = false } = {}) {
     return y + x * slope;
   };
   const { thickness, period } = lineMetrics(ink, W, H);
-  const staffs = groupStaffs(findLines(ink, W, H, Math.max(8, period)), period);
+  const staffs = groupStaffs(findLines(lineInk, W, H, Math.max(8, period)), period);
   if (!staffs.length) return { staffs: [], systems: [], notes: [], slope, ...(debug ? { debug: { sym: ink, ink, width: W, height: H } } : null) };
   // A staff's ends are crowded (clef, key, the last notes), so follow its
   // lines outwards from the open middle for as long as most of them go on.
+  // Faint lines in a photo come out dashed, so gaps up to a space are
+  // passed over.
   for (const st of staffs) {
     const onLines = (x) => st.lines.filter((y) => {
-      for (let d = -thickness; d <= thickness; d++) { const yy = Math.round(y) + d; if (yy >= 0 && yy < H && ink[yy * W + x]) return true; }
+      for (let d = -thickness - 1; d <= thickness + 1; d++) { const yy = Math.round(y) + d; if (yy >= 0 && yy < H && lineInk[yy * W + x]) return true; }
       return false;
     }).length;
-    const allowed = Math.max(3, Math.round(0.3 * st.space));
+    const allowed = Math.max(3, Math.round(st.space));
     for (const dir of [-1, 1]) {
       let x = dir < 0 ? st.x0 : st.x1, last = x, missed = 0;
       while (x + dir >= 0 && x + dir < W && missed <= allowed) {
@@ -699,6 +747,9 @@ export function readMusic(img, { debug = false } = {}) {
     // gap boxed in by a bar line and a stem has long straight strokes on both.
     const sideRun = (x) => { const r = vRun(sym, W, H, x, row); return r ? r[1] - r[0] + 1 : 0; };
     if (Math.min(sideRun(hole.x0 - 1), sideRun(hole.x1 + 1)) > 1.4 * sp) continue;
+    // ...and a nearly square gap with fairly long strokes both sides is one
+    // too, where a bowed page has bent the bar line short.
+    if (hole.area > 0.8 * w * h && Math.min(sideRun(hole.x0 - 1), sideRun(hole.x1 + 1)) > 1.2 * sp) continue;
     // The gap inside a double bar line is boxed in by bar lines on both sides.
     if (fullColumnIn(s, left, hole.x0 - 1) && fullColumnIn(s, hole.x1 + 1, right)) continue;
     // Taking the staff lines away can cut a ring in two, so either side counts.
@@ -1002,7 +1053,16 @@ export function readMusic(img, { debug = false } = {}) {
     // it in pieces: the pieces stacked in the same place make up the clef.
     let clef = null;
     if (tallest) {
-      const stacked = candidates.filter((c) => c.area >= 0.05 * sp * sp && Math.min(c.x1, tallest.x1) - Math.max(c.x0, tallest.x0) >= 0.5 * Math.min(c.w, tallest.w));
+      const over = (c) => c.area >= 0.05 * sp * sp && Math.min(c.x1, tallest.x1) - Math.max(c.x0, tallest.x0) >= 0.5 * Math.min(c.w, tallest.w);
+      const stacked = candidates.filter(over);
+      // A treble clef's curl can come away below the staff (where the
+      // bottom line was taken out): a piece right under the clef joins it.
+      let y0 = Math.min(...stacked.map((c) => c.y0)), y1 = Math.max(...stacked.map((c) => c.y1));
+      for (const c of compsIn(s, tallest.x0, tallest.x1, 3).sort((a, b) => a.y0 - b.y0)) {
+        if (stacked.includes(c) || !over(c) || c.y0 > y1 + 0.5 * sp || c.y0 < y1 - 0.5 * sp || c.h > 2.5 * sp || c.y0 > s.lines[4] + 1.5 * sp) continue;
+        stacked.push(c);
+        y1 = Math.max(y1, c.y1);
+      }
       // A small 8 hanging well below the staff is not part of the clef itself.
       const eight = stacked.find((c) => c !== tallest && c.y0 > s.lines[4] + 1.5 * sp && c.h < 1.5 * sp && c.h > 0.5 * sp);
       const parts = stacked.filter((c) => c !== eight);
@@ -1033,13 +1093,24 @@ export function readMusic(img, { debug = false } = {}) {
     let kind = null, count = 0, x = s.headerEnd;
     const after = compsIn(s, s.headerEnd + 1, s.headerEnd + 9 * sp).filter((c) => c.x0 > s.headerEnd && !used.has(c.index) && c.area >= 0.1 * sp * sp).sort((a, b) => a.x0 - b.x0);
     for (const c of after) {
+      if (used.has(c.index)) continue;
       if (c.x0 - x > 1.6 * sp) break;
       // Bits of the clef's flourish, and words above or below the staff, are passed over.
       if (c.h < 1.2 * sp && (c.y1 < s.lines[0] + 0.5 * sp || c.y0 > s.lines[4] - 0.5 * sp)) continue;
       if ((c.y0 + c.y1) / 2 < s.lines[0] - 1.5 * sp || (c.y0 + c.y1) / 2 > s.lines[4] + 1 * sp) continue;
-      const k = accidentalKind(c, sp);
+      let k = accidentalKind(c, sp);
+      // A flat whose stem came away from its bulb (where a staff line was
+      // taken out): a thin upright with a small round piece against the
+      // bottom of its right side.
+      let bulb = null;
+      if (!k && c.w <= 0.45 * sp && c.h >= 1.4 * sp && c.h <= 2.8 * sp) {
+        bulb = after.find((d) => d !== c && !used.has(d.index) && d.x0 >= c.x0 && d.x0 <= c.x1 + 3 && d.w >= 0.4 * sp && d.w <= 1.1 * sp
+          && d.h >= 0.5 * sp && d.h <= 1.4 * sp && Math.abs(d.y1 - c.y1) <= 0.4 * sp);
+        if (bulb) k = 'flat';
+      }
       if (!k || k === 'natural' || (kind && k !== kind) || isStemLabel.has(c.index)) break;
-      kind = k; count++; x = c.x1; used.add(c.index);
+      kind = k; count++; x = Math.max(c.x1, bulb ? bulb.x1 : 0); used.add(c.index);
+      if (bulb) used.add(bulb.index);
       if (count === 7) break;
     }
     s.fifths = kind === 'sharp' ? count : kind === 'flat' ? -count : 0;
@@ -1209,7 +1280,7 @@ export function readMusic(img, { debug = false } = {}) {
     clef: s.clef, fifths: s.fifths, bars: s.bars, headerEnd: s.headerEnd,
   }));
   return {
-    ...(debug ? { debug: { sym, ink, width: W, height: H } } : null),
+    ...(debug ? { debug: { sym, ink, lineInk, width: W, height: H } } : null),
     staffs: out,
     systems: systems.map((sys) => ({ staffs: sys.staffs.map((s) => s.index), bars: sys.bars, x0: sys.x0, x1: sys.x1 })),
     notes: unique.filter((n) => n.midi != null),

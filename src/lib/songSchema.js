@@ -88,6 +88,18 @@ function cleanPiece(p, atlasCount, where) {
 const META_FIELDS = ['title', 'artist', 'key', 'tempo', 'time', 'capo'];
 const cleanMeta = (meta) => Object.fromEntries(META_FIELDS.map((name) => [name, typeof meta?.[name] === 'string' ? meta[name].slice(0, 120) : '']));
 
+// How a written song's chords are set; anything unknown is dropped.
+function cleanChordStyle(style) {
+  if (!style || typeof style !== 'object') return null;
+  const out = {};
+  if (typeof style.bold === 'boolean') out.bold = style.bold;
+  if (typeof style.italic === 'boolean') out.italic = style.italic;
+  if (num(style.size, 4, 72)) out.size = style.size;
+  if (typeof style.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(style.color)) out.color = style.color;
+  if (KNOWN_FONTS.includes(style.font)) out.font = style.font;
+  return Object.keys(out).length ? out : null;
+}
+
 // The typed part of a written song: its facts, words, and saved drafts.
 function cleanWrite(write) {
   if (write == null) return null;
@@ -100,6 +112,7 @@ function cleanWrite(write) {
     text: write.text,
     diagrams: write.diagrams === 'guitar' || write.diagrams === 'ukulele' ? write.diagrams : null,
     columns: write.columns === 2 ? 2 : 1,
+    ...(cleanChordStyle(write.chordStyle) ? { chordStyle: cleanChordStyle(write.chordStyle) } : null),
     drafts: drafts.filter((d) => d && typeof d.text === 'string' && d.text.length <= LIMITS.songText).map((d) => ({
       name: (str(d.name, 80) || 'Draft'), saved: str(d.saved, 40) || '', text: d.text, meta: cleanMeta(d.meta),
     })),

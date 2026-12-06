@@ -1,6 +1,6 @@
 // Editor state: the pages and their pieces, selection, tools and undo history.
 // Pages and pieces are never mutated in place, so an undo step is just the
-// previous `pages` array.
+// previous `pages` array (and, for a written song, its previous text).
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_TEXT_STYLE, measureText } from '../lib/text.js';
 import { boundsOf } from '../lib/render.js';
@@ -8,6 +8,7 @@ import { installSections } from './sections.js';
 import { installMusic } from './music.js';
 import { installWriting } from './writing.js';
 import { installSheetMusic } from './sheetmusic.js';
+import { installPaste } from './paste.js';
 
 const MAX_UNDO = 200;
 export const LEVELS = ['section', 'block', 'line', 'word', 'letter'];
@@ -50,13 +51,21 @@ export function createEditor() {
   };
 
   const set = (patch) => {
-    state = { ...state, ...patch, canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 };
+    state = {
+      ...state, ...patch, canUndo: undoStack.length > 0, canRedo: redoStack.length > 0,
+      undoLabel: undoStack.at(-1)?.done?.replace(/\.$/, '') || '', redoLabel: redoStack.at(-1)?.done?.replace(/\.$/, '') || '',
+    };
     subscribers.forEach((fn) => fn());
   };
-  const commit = (pages, patch = {}) => {
-    undoStack.push(state.pages);
+  // What an undo step puts back, and what the step did (for "Undone: …").
+  const snapshot = (done) => ({ pages: state.pages, write: state.write, layoutEdited: state.layoutEdited, done });
+  ed.pushHistory = (done = '') => {
+    undoStack.push(snapshot(done));
     if (undoStack.length > MAX_UNDO) undoStack.shift();
     redoStack.length = 0;
+  };
+  const commit = (pages, patch = {}) => {
+    ed.pushHistory(patch.status || '');
     set({ pages, dirty: true, ...(state.write ? { layoutEdited: true } : null), ...patch });
   };
   ed.clearHistory = () => { undoStack.length = 0; redoStack.length = 0; };
@@ -296,18 +305,25 @@ export function createEditor() {
     commit(pages, { selection: new Set(copies.map((c) => c.id)), status: `Pasted ${countLabel(copies.length)} on page ${state.activePage + 1}.` });
   };
 
+  // Undo and redo say what they reversed or did again.
+  const restore = (step, verb) => {
+    const { pages, write, layoutEdited, done } = step;
+    const what = done ? `: ${done.replace(/\.$/, '')}` : '';
+    set({ pages, write, layoutEdited, selection: new Set(), editing: null, dirty: true, activePage: Math.min(state.activePage, pages.length - 1), status: `${verb}${what}.` });
+  };
   ed.undo = () => {
-    if (!undoStack.length) return;
-    redoStack.push(state.pages);
-    const pages = undoStack.pop();
-    set({ pages, selection: new Set(), editing: null, dirty: true, activePage: Math.min(state.activePage, pages.length - 1), status: 'Undone.' });
+    if (state.editing) ed.endEdit();
+    if (!undoStack.length) return set({ status: 'Nothing to undo.' });
+    const step = undoStack.pop();
+    redoStack.push(snapshot(step.done));
+    restore(step, 'Undone');
   };
 
   ed.redo = () => {
-    if (!redoStack.length) return;
-    undoStack.push(state.pages);
-    const pages = redoStack.pop();
-    set({ pages, selection: new Set(), editing: null, dirty: true, activePage: Math.min(state.activePage, pages.length - 1), status: 'Redone.' });
+    if (!redoStack.length) return set({ status: 'Nothing to redo.' });
+    const step = redoStack.pop();
+    undoStack.push(snapshot(step.done));
+    restore(step, 'Redone');
   };
 
   // --- text boxes --------------------------------------------------------
@@ -345,20 +361,54 @@ export function createEditor() {
     }
   };
 
-  // Applies to the box being typed in, any selected text boxes, and future boxes.
+  // Applies to the box being typed in, or to the selected text (chords that
+  // are still pictures from the page are re-typed first, so they can take a
+  // style too). With nothing selected it sets the style for new text boxes.
+  // Styling a selection leaves the style for new boxes alone, so a big bold
+  // heading does not make the next pasted or typed text big and bold.
   ed.setTextStyle = (patch) => {
-    const textStyle = { ...state.textStyle, ...patch };
     const restyle = (p) => {
       const next = { ...p, ...patch };
       return { ...next, ...measureText(next) };
     };
     if (state.editing) {
-      set({ textStyle, editing: { ...state.editing, piece: restyle({ ...state.editing.piece, text: ed.editingText }) } });
+      set({ textStyle: { ...state.textStyle, ...patch }, editing: { ...state.editing, piece: restyle({ ...state.editing.piece, text: ed.editingText }) } });
       return;
     }
-    const hasText = state.pages?.some((page) => selectedOn(page).some((p) => p.kind === 'text'));
-    if (hasText) commit(mapSelected((p) => (p.kind === 'text' ? restyle(p) : p)), { textStyle, status: 'Text style changed.' });
-    else set({ textStyle });
+    const picked = state.pages ? state.pages.flatMap(selectedOn) : [];
+    // A written song's chords are laid out from its text: their style is kept
+    // with the song so it survives the next layout.
+    if (state.write && picked.length && picked.every((p) => p.kind === 'text' && p.chord)) return ed.setChordStyle(patch);
+    const pictures = picked.filter((p) => p.kind === 'clip' && p.chord);
+    if (!pictures.length && !picked.some((p) => p.kind === 'text')) return set({ textStyle: { ...state.textStyle, ...patch } });
+    let pages = state.pages, selection = state.selection;
+    if (pictures.length) ({ pages, selection } = ed.chordPicturesAsText(new Set(pictures.map((p) => p.id))));
+    pages = pages.map((page) => {
+      if (!page.pieces.some((p) => selection.has(p.id) && p.kind === 'text')) return page;
+      return { ...page, pieces: page.pieces.map((p) => (selection.has(p.id) && p.kind === 'text' ? restyle(p) : p)) };
+    });
+    const count = pages.reduce((n, page) => n + page.pieces.filter((p) => selection.has(p.id) && p.kind === 'text').length, 0);
+    commit(pages, { selection, status: `Changed the style of ${countLabel(count)}${pictures.length ? ' (chords from the page re-typed so they could change)' : ''}.` });
+  };
+
+  /** The words of the selection, in reading order (for copying to other programs). */
+  ed.selectedText = () => {
+    const words = [];
+    const seen = new Set();
+    (state.pages || []).forEach((page, pageIndex) => {
+      for (const p of selectedOn(page)) {
+        if (p.kind === 'text') words.push({ pageIndex, x: p.x, y: p.y, text: p.text });
+        else if (p.t && !seen.has(p.tok)) { seen.add(p.tok); words.push({ pageIndex, x: p.x, y: p.y + p.h, text: p.t }); }
+      }
+    });
+    words.sort((a, b) => a.pageIndex - b.pageIndex || (Math.abs(a.y - b.y) > 5 ? a.y - b.y : a.x - b.x));
+    let out = '', last = null;
+    for (const w of words) {
+      if (last) out += last.pageIndex !== w.pageIndex || Math.abs(last.y - w.y) > 5 ? '\n' : ' ';
+      out += w.text;
+      last = w;
+    }
+    return out;
   };
 
   // --- pages -------------------------------------------------------------
@@ -407,6 +457,7 @@ export function createEditor() {
   installMusic(ed);
   installWriting(ed);
   installSheetMusic(ed);
+  installPaste(ed);
   return ed;
 }
 

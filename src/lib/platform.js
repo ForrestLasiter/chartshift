@@ -21,7 +21,7 @@ export async function openFile() {
   });
 }
 
-/** Saves a file that leaves the library. kind: 'pdf' | 'cho'. */
+/** Saves a file that leaves the library. kind: 'pdf' | 'cho' | 'log'. */
 export async function saveFile({ kind, suggestedName, data }) {
   if (api) return api.saveFile({ kind, suggestedName, data });
   const type = kind === 'pdf' ? 'application/pdf' : 'text/plain';
@@ -115,6 +115,21 @@ export const recovery = api?.recovery ?? { save: async () => {}, load: async () 
 
 /** Checking for and installing updates; null where that is not possible (the browser preview). */
 export const update = api?.update ?? null;
+
+/** Text on the system clipboard (the Paste button), or null where it cannot be read. */
+export const readClipboardText = async () => {
+  if (api?.readClipboardText) return api.readClipboardText();
+  try { return await navigator.clipboard.readText(); } catch { return null; }
+};
+
+/** Puts text on the system clipboard (the Copy button). */
+export const writeClipboardText = async (text) => {
+  if (api?.writeClipboardText) return api.writeClipboardText(text);
+  try { await navigator.clipboard.writeText(text); } catch { /* not allowed here */ }
+};
+
+/** The debug console's view of the app, and the developer tools (desktop only). */
+export const debug = api?.debug ?? null;
 
 /** The app's own preferences. In the browser preview they are not kept. */
 export const settings = api?.settings ?? { get: async () => ({ checkUpdatesAtStartup: false }), set: async (patch) => ({ checkUpdatesAtStartup: false, ...patch }) };

@@ -32,6 +32,11 @@ if (music.debug) {
   const data = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < sym.length; i++) { const v = sym[i] ? 0 : 255; data.set([v, v, v, 255], i * 4); }
   fs.writeFileSync(process.env.OMR_SYM, pngBytes({ data, width, height }));
+  for (const [env, key] of [['OMR_LINES', 'lineInk']]) if (process.env[env] && music.debug[key]) {
+    const out = new Uint8ClampedArray(width * height * 4);
+    for (let i = 0; i < music.debug[key].length; i++) { const v = music.debug[key][i] ? 0 : 255; out.set([v, v, v, 255], i * 4); }
+    fs.writeFileSync(process.env[env], pngBytes({ data: out, width, height }));
+  }
   if (process.env.OMR_INK) {
     const ink = new Uint8ClampedArray(width * height * 4);
     for (let i = 0; i < music.debug.ink.length; i++) { const v = music.debug.ink[i] ? 0 : 255; ink.set([v, v, v, 255], i * 4); }

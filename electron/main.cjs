@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, protocol, net, Menu, screen, session } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, net, Menu, screen, session } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs/promises');
@@ -25,6 +25,7 @@ const OPEN_FILTERS = [
 const SAVE_KINDS = {
   pdf: { title: 'Save as PDF', filters: [{ name: 'PDF document', extensions: ['pdf'] }] },
   cho: { title: 'Export ChordPro', filters: [{ name: 'ChordPro', extensions: ['cho'] }] },
+  log: { title: 'Save the debug log', filters: [{ name: 'Text file', extensions: ['txt'] }] },
 };
 let win = null;
 let dirty = false;
@@ -124,6 +125,16 @@ function createWindow() {
 }
 
 listen('dirty', (_e, value) => { dirty = !!value; });
+// Text on the clipboard, for the Paste button (the page itself is not given
+// clipboard access; Ctrl+V needs none).
+handle('clipboard:readText', () => clipboard.readText().slice(0, 2 * 1024 * 1024));
+handle('clipboard:writeText', (_e, text) => { clipboard.writeText(String(text).slice(0, 2 * 1024 * 1024)); });
+// The debug console: what is running, and Chromium's own developer tools.
+handle('debug:info', () => ({
+  version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,
+  os: `${process.platform} ${require('os').release()}`, arch: process.arch, packaged: app.isPackaged,
+}));
+handle('debug:devtools', () => { if (win) win.webContents.openDevTools({ mode: 'detach' }); });
 listen('title', (_e, title) => { if (win) win.setTitle(String(title).slice(0, 200)); });
 
 handle('file:open', async () => {

@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { chordsInKey } from './lib/chords.js';
 import { deleteSection, duplicateSection, lineSyllables, moveSection, nextHeading, parseStructure } from './lib/songtext.js';
 import { INSTRUMENTS } from './lib/diagrams.js';
+import { chordsOverWordsToChordPro, looksLikeChordsOverWords } from './lib/pasteText.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './ui.jsx';
 
@@ -122,11 +123,11 @@ export function WriteTab({ editor, state, onConvert }) {
     if (el) setCaretLine(el.value.slice(0, el.selectionStart).split('\n').length - 1);
   };
   // Puts text in at the cursor and leaves the cursor after it.
-  const insert = (snippet) => {
+  const insert = (snippet, status) => {
     const el = area.current;
     if (!allowed()) return;
     const start = el.selectionStart, end = el.selectionEnd;
-    editor.setWrite({ text: write.text.slice(0, start) + snippet + write.text.slice(end) });
+    editor.setWrite({ text: write.text.slice(0, start) + snippet + write.text.slice(end) }, status || `Added ${snippet.trim()}.`);
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start + snippet.length, start + snippet.length); noteCaret(); });
   };
   const addSection = (kind) => {
@@ -161,6 +162,22 @@ export function WriteTab({ editor, state, onConvert }) {
           </div>
           <textarea ref={area} value={write.text} wrap="off" spellCheck aria-label="Song words and chords" aria-describedby="write-help"
             onChange={(e) => change(e.target.value)} onScroll={(e) => { gutter.current.scrollTop = e.target.scrollTop; }}
+            onPaste={(e) => {
+              // Chords written above the words (copied from Ultimate Guitar and
+              // the like) come in as [chords] in the words, in the song's own style.
+              const pasted = e.clipboardData.getData('text/plain');
+              if (!pasted || !looksLikeChordsOverWords(pasted)) return;
+              e.preventDefault();
+              insert(chordsOverWordsToChordPro(pasted), 'Pasted, with the chords put into the words. Check where they landed.');
+            }}
+            onKeyDown={(e) => {
+              // Undo and redo here are the song's own, so they also undo transposing.
+              const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase();
+              if (mod && (key === 'z' || key === 'y')) {
+                e.preventDefault();
+                if (key === 'y' || e.shiftKey) editor.redo(); else editor.undo();
+              }
+            }}
             onSelect={noteCaret} onKeyUp={noteCaret} onClick={noteCaret} />
         </div>
         <p className="muted">

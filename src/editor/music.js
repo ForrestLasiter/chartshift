@@ -5,6 +5,7 @@ import { FONTS, baselineOffset, measureText, sizeForCapHeight } from '../lib/tex
 import { isChord, keyFromNames, keyName, noteName, parseChord, prefersFlats, toNashville, transposeChord } from '../lib/chords.js';
 import { applyTokens, rescanChords } from '../lib/textlayer.js';
 import { enlarge, fitToOnePage } from '../lib/layout.js';
+import { mapChords } from '../lib/songtext.js';
 
 const FAMILY = {
   mono: FONTS.find((f) => f.label.startsWith('Courier')).css,
@@ -38,9 +39,9 @@ export function installMusic(ed) {
   const remeasure = (piece) => measureText(piece);
 
   /** Every chord in the song in reading order: [{ pageIndex, key, ids, text, pieces }]. */
-  ed.chordList = () => {
+  ed.chordList = (pages = state().pages) => {
     const list = [];
-    (state().pages || []).forEach((page, pageIndex) => {
+    (pages || []).forEach((page, pageIndex) => {
       const tokens = new Map();
       for (const p of page.pieces) {
         if (p.kind === 'text') {
@@ -86,13 +87,48 @@ export function installMusic(ed) {
     return { ...piece, ...measureText(piece) };
   };
 
-  // Rewrites every chord through `fn(text)`. Chords still made of original
-  // letters are re-typed; chords that are already text boxes are just edited.
-  const rewriteChords = (fn, status) => {
+  /** Selects every chord in the song (on every page), e.g. to make them all bold. */
+  ed.selectChords = () => {
+    const list = ed.chordList();
+    if (!list.length) return ed.set({ status: 'No chords found yet. Use “Read text from scan” on a scan, or mark chords first.' });
+    ed.set({ selection: new Set(list.flatMap((c) => c.ids)), status: `Selected all ${list.length} chord${list.length === 1 ? '' : 's'}. Change their style with the text tools.` });
+  };
+
+  /**
+   * Chords that are still pictures from the page, among `ids`, re-typed as
+   * text in a matching font. Returns { pages, selection } with the new text
+   * boxes in place of the pictures (and selected); nothing is committed.
+   */
+  ed.chordPicturesAsText = (ids) => {
+    const st = state();
+    const selection = new Set(st.selection);
     const byPage = new Map();
     for (const entry of ed.chordList()) {
-      const text = fn(entry.text);
-      if (text === entry.text) continue;
+      if (entry.pieces[0].kind === 'text' || !entry.ids.some((id) => ids.has(id))) continue;
+      if (!byPage.has(entry.pageIndex)) byPage.set(entry.pageIndex, { drop: new Set(), add: [] });
+      const plan = byPage.get(entry.pageIndex);
+      entry.ids.forEach((id) => { plan.drop.add(id); selection.delete(id); });
+      const piece = retype(entry, entry.text);
+      plan.add.push(piece);
+      selection.add(piece.id);
+    }
+    const pages = st.pages.map((page, i) => {
+      const plan = byPage.get(i);
+      return plan ? { ...page, pieces: [...page.pieces.filter((p) => !plan.drop.has(p.id)), ...plan.add] } : page;
+    });
+    return { pages, selection };
+  };
+
+  // Rewrites every chord through `fn(text)`. Chords still made of original
+  // letters are re-typed; chords that are already text boxes are just edited.
+  // A chord whose name cannot be read ("?", or letters that are not a chord)
+  // is left as it is and listed in the status, so it is not missed silently.
+  const rewriteChords = (fn, status, base = state().pages) => {
+    const byPage = new Map();
+    const left = [];
+    for (const entry of ed.chordList(base)) {
+      const text = fn(entry.text, entry);
+      if (text === entry.text) { if (!isChord(entry.text)) left.push(entry.text); continue; }
       if (!byPage.has(entry.pageIndex)) byPage.set(entry.pageIndex, { drop: new Set(), edit: new Map(), add: [] });
       const plan = byPage.get(entry.pageIndex);
       if (entry.pieces[0].kind === 'text') plan.edit.set(entry.ids[0], text);
@@ -101,9 +137,12 @@ export function installMusic(ed) {
         plan.add.push(retype(entry, text));
       }
     }
-    if (!byPage.size) return ed.set({ status: 'No chords to change. Mark or read the chords first.' });
+    const unread = left.length
+      ? ` ${left.length} chord${left.length === 1 ? ' was' : 's were'} not changed because ${left.length === 1 ? 'it could' : 'they could'} not be read (${left.slice(0, 6).map((t) => `“${t}”`).join(', ')}${left.length > 6 ? ', …' : ''}): fix ${left.length === 1 ? 'it' : 'them'} in Check the chords.`
+      : '';
+    if (!byPage.size) return ed.set({ status: `No chords to change. Mark or read the chords first.${unread}` });
     let count = 0;
-    const pages = state().pages.map((page, i) => {
+    const pages = base.map((page, i) => {
       const plan = byPage.get(i);
       if (!plan) return page;
       count += plan.edit.size + plan.add.length;
@@ -116,20 +155,31 @@ export function installMusic(ed) {
         });
       return { ...page, pieces: [...pieces, ...plan.add] };
     });
-    ed.commit(pages, { selection: new Set(), status: status(count) });
+    ed.commit(pages, { selection: new Set(), status: status(count) + unread });
   };
 
   /** spelling: 'auto' picks sharps or flats to suit the new key. */
+  // Before chords are changed, the page's words are looked through again, so
+  // a chord that was read but not recognised as one (a spelling this version
+  // knows and an older one did not) is changed with the rest, not skipped.
+  const withChordsFound = () => {
+    const pages = state().pages.map((page) => ({ ...page, pieces: page.pieces.map((p) => ({ ...p })) }));
+    const result = rescanChords(pages);
+    return result.added || result.corrected ? { pages, added: result.added + result.corrected } : { pages: state().pages, added: 0 };
+  };
+
   ed.transpose = (semitones, spelling = 'auto') => {
     if (state().write) return ed.transposeWritten(semitones, spelling);
-    const key = ed.songKey();
+    const { pages, added } = withChordsFound();
+    const key = keyFromNames(ed.chordList(pages).map((chord) => chord.text));
     if (!key) return ed.set({ status: 'No chords found yet. Use “Read text” on a scan, or select a chord and use “Mark as chord”.' });
     const target = { index: (key.index + semitones + 120) % 12, minor: key.minor };
     const useFlats = spelling === 'auto' ? prefersFlats(target) : spelling === 'flats';
     const to = noteName(target.index, useFlats) + (key.minor ? 'm' : '');
     rewriteChords(
       (text) => transposeChord(text, semitones, useFlats),
-      (count) => `Transposed ${count} chords from ${keyName(key)} to ${to}.`,
+      (count) => `Transposed ${count} chords from ${keyName(key)} to ${to}.${added ? ` (${added} of them had not been recognised as chords before.)` : ''}`,
+      pages,
     );
   };
 
@@ -182,6 +232,28 @@ export function installMusic(ed) {
       return { ...page, pieces };
     });
     ed.commit(pages, { status: name ? `Marked as chord ${name}.` : 'No longer treated as a chord.' });
+  };
+
+  /**
+   * Changes chords on the page by hand: changes = Map(chord key -> new name).
+   * The page shows the new chord (a chord from a scan is re-typed, as when
+   * transposing), unlike a review, which only corrects what was read.
+   */
+  ed.changeChords = (changes) => {
+    if (!changes.size) return;
+    if (state().write) {
+      // A written song's chords are changed in its words. Its chord boxes were
+      // laid out in the order the chords are written, so ids give that order.
+      const order = ed.chordList().slice().sort((a, b) => a.ids[0] - b.ids[0]);
+      const byIndex = new Map(order.map((entry, k) => [k, changes.get(entry.key)]).filter(([, name]) => name));
+      let k = -1;
+      const text = mapChords(state().write.text, (chord) => { k++; return byIndex.get(k) ?? chord; });
+      return ed.setWrite({ text }, `Changed ${byIndex.size} chord${byIndex.size === 1 ? '' : 's'} in the song.`);
+    }
+    rewriteChords(
+      (text, entry) => (changes.has(entry.key) ? changes.get(entry.key) : text),
+      (count) => `Changed ${count} chord${count === 1 ? '' : 's'} on the page.`,
+    );
   };
 
   /** Applies a review: edits = Map(key -> new text, or '' for "not a chord"). */

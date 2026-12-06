@@ -167,6 +167,33 @@ const checks = {
     assert.equal(h.saved.current, 'Church Hymnal');
     assert.deepEqual(h.saved.books[0].entries.map((e) => [e.number, !!e.hymn]), [['209', true], ['46', false]]);
   },
+  'a chord changed in Check the chords changes on the page and is still there after saving and reopening': () => {
+    const c = report.church;
+    assert.equal(c.firstWas, 'G');
+    assert.equal(c.saveLabel, 'Save and change 1 chord on the page');
+    assert.equal(c.changed, 'A');
+    assert.equal(c.savedAs, 'Church check', 'Ctrl+S worked from inside a text field');
+    assert.ok(c.reopenedBytes > 1000);
+    assert.equal(c.afterReopen, 'A');
+  },
+  'all the chords can be selected and made bold at once': () => {
+    const c = report.church;
+    assert.ok(c.selected >= 20, `${c.selected} selected`);
+    assert.ok(c.boldChords.length >= 20 && c.boldChords.every(Boolean), JSON.stringify(c.boldChords));
+  },
+  'text pasted from a website takes the page’s style, with its chords as chords': () => {
+    const c = report.church;
+    assert.deepEqual(c.pasted.map(([text, chord]) => [text, chord]), [['[Bridge]', false], ['C', true], ['G/B', true], ['Am7', true], ['Here I am to worship', false]]);
+    const words = c.pasted.find(([text]) => text.startsWith('Here'));
+    assert.equal(words[2], false, 'the words are not bold');
+    assert.match(c.pasteStatus, /in the page's own style/);
+    assert.equal(c.afterUndo, 0, 'Ctrl+Z takes the paste away');
+    assert.match(c.undoStatus, /^Undone: Pasted/);
+  },
+  'the debug console opens and has a log': () => {
+    assert.equal(report.church.debugTitle, 'Debug console');
+    assert.ok(report.church.debugLines > 5, `${report.church.debugLines} lines`);
+  },
   'the camera and the microphone are refused': () => {
     // Refused by the app, or (on a PC without one) not there at all; never granted.
     for (const device of ['camera', 'microphone']) assert.ok(['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(report.devices[device]), `${device}: ${report.devices[device]}`);
