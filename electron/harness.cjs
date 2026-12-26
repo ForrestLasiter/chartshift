@@ -39,7 +39,7 @@ function whenSampleOpens(win, run) {
   });
 }
 
-function runSmoke(win, { output, withPrintWindow, preload, pretendVersion }) {
+function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openFromExplorer }) {
   whenSampleOpens(win, async () => {
     await fs.writeFile(output, await capture(win));
     const page = (code) => win.webContents.executeJavaScript(code);
@@ -593,9 +593,45 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion }) {
       window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); await until(() => S().pages); await idle();
       r.dropped = { name: S().name, text: S().write && S().write.text };
       window.__askInApp = false;
+      // Find and replace: on a chart, then in a typed song.
+      const findBox = async (find, to) => { type(document.querySelector('.find-bar input[type=search]'), find); await sleep(80); type(document.querySelector('.find-bar input[type=text]'), to); await sleep(80); };
+      __editor.set({ dirty: false });
+      press('More file actions'); await sleep(200); press('Open the sample chart'); await sleep(400); await idle();
+      const chordsBefore = __editor.chordList().map((c) => c.text);
+      key('f', { ctrlKey: true }); await sleep(200);
+      await findBox('lift it up', '');
+      r.phrase = document.querySelector('.find-count').textContent;
+      r.phraseSelected = S().selection.size;
+      await findBox('song', 'music');
+      r.findUnnamed = unnamed(document.querySelector('.find-bar'));
+      press('Replace all'); await sleep(200);
+      r.replaced = [document.querySelector('.find-news').textContent, S().pages.flatMap((p) => p.pieces).filter((p) => p.text === 'music').length];
+      press('Close find'); await sleep(100);
+      __editor.undo(); await sleep(100);
+      r.replaceUndone = S().pages.flatMap((p) => p.pieces).filter((p) => p.text === 'music').length;
+      // A saved PDF has its words in it: opened again, its chords are known without OCR.
+      const pdf = await window.__makePdf();
+      await window.__openFile('Again.pdf', pdf); await idle();
+      r.pdfChords = [chordsBefore.join(' '), __editor.chordList().map((c) => c.text).join(' ')];
+      r.pdfWords = [...new Set(S().pages[0].pieces.filter((p) => p.t).map((p) => p.t))].slice(0, 12);
+      // Several files into the library at once.
+      const bytes = (text) => async () => new TextEncoder().encode(text);
+      const chords = '{title: Many One}' + String.fromCharCode(10) + '[G]Hello [C]there';
+      r.many = await window.__addFiles([{ name: 'Many One.cho', read: bytes(chords) }, { name: 'Newer check.txt', read: bytes('x') }, { name: 'Bad.pdf', read: bytes('nope') }, { name: 'Again.pdf', read: async () => pdf }]);
+      r.manyThere = [await window.chartshift.library.exists('Many One'), await window.chartshift.library.exists('Again')];
       return r;
     } catch (error) { return { pageError: String(error && error.stack || error) }; } })()`);
     if (report.newer.pageError) throw new Error('newer checks failed: ' + report.newer.pageError);
+
+    // Opened from Explorer: a file from elsewhere, and one of the library's own.
+    const stateNow = () => page(`(async () => { await new Promise((r) => setTimeout(r, 900)); for (let i = 0; i < 200 && document.querySelector('.busy'); i++) await new Promise((r) => setTimeout(r, 50)); const s = __editor.getState(); return [s.name, s.savedAs]; })()`);
+    await page(`__editor.set({ dirty: false }); 0`);
+    const outside = path.join(process.env.CHARTSHIFT_LIBRARY, '..', 'From Explorer.cho');
+    await fs.writeFile(outside, '[G]Hello [C]there');
+    openFromExplorer(outside);
+    report.explorer = [await stateNow()];
+    openFromExplorer(path.join(process.env.CHARTSHIFT_LIBRARY, 'Newer check.chartshift'));
+    report.explorer.push(await stateNow());
 
     // Navigation away from the app is refused.
     await page(`location.href = 'https://example.com/'; 0`).catch(() => {});
@@ -834,6 +870,12 @@ const SCENES = [
   ['29-dark-library', `await __h.press('Library'); await __h.press('Setlists');`],
   ['30-dark-home', `await __h.closeDialog(); __editor.closeDoc(); await __h.sleep(1200);`],
   ['31-light-home', `document.documentElement.dataset.theme = 'light';`],
+  ['32-find', `
+    await __h.press('More file actions');
+    [...document.querySelectorAll('[role=menuitem]')].find((x) => x.textContent.includes('Open the sample')).click();
+    await __h.sleep(500); await __h.idle(); await __h.sleep(500);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true })); await __h.sleep(200);
+    __h.type(document.querySelector('.find-bar input[type=search]'), 'lift it up');`],
 ];
 
 function runShots(win, { folder }) {

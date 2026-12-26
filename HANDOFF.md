@@ -1,3 +1,11 @@
+# Where things stand (2026-12-26)
+
+Released: 0.15.0. In 0.14.0 (Perform mode, on-page editing, highlighter and pen, key control, dark colours, start screen, library search, setlist keys and notes). In 0.15.0: find and replace, many files into the library at once, `.chartshift` files opened from Explorer, searchable PDFs, an in-app dialog for unsaved work.
+
+Not tried on real things yet: a printer, a page-turner pedal, two PCs on one library, the Explorer file link (needs an install).
+
+---
+
 # Hand-off: sheet music reader, photographed and shape-note pages
 
 State as of 2026-10-18. Released: 0.7.0 (sheet music reader for clean printed and scanned music). This change adds support for phone photos of hymnals and shape-note books.

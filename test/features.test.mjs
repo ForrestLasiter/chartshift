@@ -9,8 +9,9 @@ import { validateSong } from '../src/lib/songSchema.js';
 import { beatsPerBar, clampTempo, flatten, tempoFromTaps, trimmed } from '../src/lib/perform.js';
 import { describeSong, searchSongs, sortSongs } from '../src/lib/songInfo.js';
 import { getPref } from '../src/lib/prefs.js';
+import { findOnPages, pageWords, replaceInSong } from '../src/lib/pageWords.js';
 
-const { parseSetlist, formatSetlist } = createRequire(import.meta.url)('../electron/safety.cjs');
+const { parseSetlist, formatSetlist, fileFromArgs } = createRequire(import.meta.url)('../electron/safety.cjs');
 const clip = (id, x, y, more = {}) => ({ id, kind: 'clip', x, y, w: 30, h: 10, ...more });
 
 test('a longer word pushes along the rest of its line and the chords above it, and nothing else', () => {
@@ -92,4 +93,37 @@ test('setlists keep a key and a note for each song, and stay readable as plain l
 
 test('a choice that was never saved, or is damaged, falls back', () => {
   assert.equal(getPref('theme', 'system'), 'system');
+});
+
+test('text is found across words, letters and text boxes, but not across columns', () => {
+  let id = 1;
+  const word = (t, x, y, tok, more = {}) => [...t].map((_, i) => ({ id: id++, kind: 'clip', x: x + i * 6, y, w: 5, h: 10, t, tok, ...more }));
+  const page = { pieces: [
+    ...word('Amazing', 50, 100, 1), ...word('grâce', 100, 101, 2), ...word('how', 300, 100, 3),
+    ...word('G', 50, 85, 4, { chord: 'G' }),
+    { id: 900, kind: 'text', x: 50, y: 120, w: 100, h: 24, text: 'sweet the\nsound' },
+  ] };
+  const find = (q) => findOnPages([page], q).map((m) => m.words.map((w) => w.text).join(' '));
+  assert.deepEqual(pageWords(page).map((w) => w.text), ['G', 'Amazing', 'grâce', 'how', 'sweet', 'the', 'sound']);
+  assert.deepEqual(find('ING GRACE'), ['Amazing grâce']);
+  assert.deepEqual(find('grace how'), [], 'another column');
+  assert.deepEqual(find('sweet the'), ['sweet the']);
+  assert.deepEqual(find('s'), ['sweet', 'sound']);
+  assert.deepEqual(find(' '), []);
+  assert.equal(findOnPages([page], 'amazing')[0].ids.length, 7);
+});
+
+test('replacing words in a typed song keeps its chords', () => {
+  assert.deepEqual(replaceInSong('[G]Lead me a[D]way and away', 'away', 'home'), { text: '[G]Lead me [D]home and home', count: 2 });
+  assert.deepEqual(replaceInSong('[G]Go [Am]a', 'a', 'x'), { text: '[G]Go [Am]x', count: 1 }, 'chord names are left alone');
+  assert.deepEqual(replaceInSong('a.b (x)', '.b (', '$&'), { text: 'a$&x)', count: 1 }, 'nothing is treated as a pattern');
+  assert.deepEqual(replaceInSong('same', ' ', 'x'), { text: 'same', count: 0 });
+});
+
+test('a file opened from Explorer is found on the command line, and nothing else is', () => {
+  const abs = process.platform === 'win32' ? 'C:\\Songs\\' : '/songs/';
+  assert.equal(fileFromArgs(['app.exe', '--flag', `${abs}My Song.CHARTSHIFT`]), `${abs}My Song.CHARTSHIFT`);
+  assert.equal(fileFromArgs(['app.exe', `${abs}run.exe`, 'relative.pdf', `--x=${abs}a.pdf`]), null);
+  assert.equal(fileFromArgs([`${abs}self.pdf`]), null);
+  assert.equal(fileFromArgs(undefined), null);
 });

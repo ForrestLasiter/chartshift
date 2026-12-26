@@ -223,10 +223,19 @@ export function installQuick(ed) {
 
   // Replaces a printed word with typed text in a matching font, on the same baseline.
   ed.retypeWord = (pageIndex, key, text) => {
-    const page = state().pages[pageIndex];
+    const result = ed.retyped(state().pages, pageIndex, key, text);
+    if (!result) return 'That word is no longer on the page.';
+    ed.commit(result.pages, { selection: new Set([result.piece.id]), status: `Changed “${result.was}” to “${text}”.` });
+    return '';
+  };
+
+  // The pages with one word retyped: { pages, piece, was }, or null when it is not there.
+  ed.retyped = (from, pageIndex, key, text) => {
+    const page = from[pageIndex];
     const first = page.pieces.find((p) => p.kind === 'clip' && `t${p.tok}` === key);
-    if (!first) return 'That word is no longer on the page.';
-    const entry = ed.wordAt(pageIndex, first);
+    if (!first) return null;
+    const parts = page.pieces.filter((p) => p.kind === 'clip' && p.tok === first.tok);
+    const entry = { pieces: parts, ids: parts.map((p) => p.id), text: first.t };
     const style = first.ff ? { font: FAMILY[first.ff], bold: !!first.bold, italic: false } : matchFont(ed, page, entry.pieces, entry.text);
     const { size, base } = fitWord(style, entry.pieces, entry.text);
     const piece = {
@@ -240,9 +249,8 @@ export function installQuick(ed) {
     // Compared like with like: the old word as this font sets it.
     const by = piece.w - measureText({ ...style, size, text: entry.text }).w;
     const moving = Math.abs(by) > 0.2 ? followers(page.pieces, box, size, drop) : new Set();
-    const pages = state().pages.map((pg, i) => (i === pageIndex
+    const pages = from.map((pg, i) => (i === pageIndex
       ? { ...pg, pieces: [...pg.pieces.filter((p) => !drop.has(p.id)).map((p) => (moving.has(p.id) ? { ...p, x: p.x + by } : p)), piece] } : pg));
-    ed.commit(pages, { selection: new Set([piece.id]), status: `Changed “${entry.text}” to “${text}”.` });
-    return '';
+    return { pages, piece, was: entry.text };
   };
 }

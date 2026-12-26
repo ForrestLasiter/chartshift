@@ -15,6 +15,7 @@ const GROUPS = [
     ['Ctrl+D', 'Duplicate'],
     ['Delete', 'Delete'],
     ['Ctrl+Z, Ctrl+Y', 'Undo, redo'],
+    ['Ctrl+F', 'Find and replace words'],
   ]],
   ['Tools', [['V', 'Move'], ['T', 'Text box'], ['H', 'Highlighter'], ['P', 'Pen'], ['E', 'Eraser']]],
   ['Key of the song', [['[ and ]', 'Down or up a half step']]],

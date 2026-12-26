@@ -6,7 +6,7 @@ import { SheetMusicDialog } from './SheetMusicDialog.jsx';
 import { UpdateDialog } from './UpdateDialog.jsx';
 import { Icon, Logo } from './icons.jsx';
 import { ContextMenu, IconButton, Menu, Segmented, useMedia } from './ui.jsx';
-import { ChordReviewDialog, ConflictDialog, LibraryDialog, NameDialog, NewSongDialog, PrintPreviewDialog, UnsavedDialog } from './dialogs.jsx';
+import { ChordReviewDialog, ConflictDialog, LibraryDialog, NameDialog, NewSongDialog, PrintPreviewDialog, RecoverDialog, UnsavedDialog } from './dialogs.jsx';
 import { HomeView } from './HomeView.jsx';
 import { PerformView } from './PerformView.jsx';
 import { ShortcutsDialog } from './ShortcutsDialog.jsx';
@@ -17,7 +17,8 @@ import { applyTheme, getPref, setPref } from './lib/prefs.js';
 import { HymnDialog } from './HymnDialog.jsx';
 import { DebugDialog } from './DebugDialog.jsx';
 import { log } from './lib/debugLog.js';
-import { importPdf, importImage } from './lib/importer.js';
+import { OPENABLE, baseName, readFile } from './lib/openFile.js';
+import { FindBar } from './FindBar.jsx';
 import { loadProject, saveProject } from './lib/project.js';
 import { exportPdf, exportSetlistPdf, printImages } from './lib/exporter.js';
 import { exportChordPro, headingOf } from './lib/chordpro.js';
@@ -52,12 +53,8 @@ const TOOLS = [
   { id: 'pen', label: 'Pen', icon: 'pen', help: 'Pen: draw on the page; hold Shift for a straight line (P)' },
   { id: 'erase', label: 'Eraser', icon: 'eraser', help: 'Eraser: click or drag across letters to remove them (E)' },
 ];
-const CHORDPRO_EXT = new Set(['cho', 'chopro', 'crd', 'pro']);
 
-const baseName = (name) => name.replace(/\.[^.]+$/, '');
-const extension = (name) => (name.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
 const TOOL_KEYS = { v: 'select', t: 'text', h: 'highlight', p: 'pen', e: 'erase' };
-const OPENABLE = /\.(chartshift|pdf|png|jpe?g|cho|chopro|crd|pro|txt)$/i;
 // A loaded song moved by some half steps (a setlist can ask for another key).
 function inKey(song, shift) {
   if (!shift) return song;
@@ -107,9 +104,14 @@ export function App() {
   const [inspectorTab, setInspectorTab] = useState('sections');
   const [menu, setMenu] = useState(null); // the right-click menu: { at, items }
   const [perform, setPerform] = useState(null); // { title, songs } while playing
+  const [recovering, setRecovering] = useState(null); // { name, answer } while offering unsaved work back
+  // Settled once the start-up work (the sample, unsaved work) is over.
+  const started = useRef(null);
+  if (!started.current) { let done; const ready = new Promise((resolve) => { done = resolve; }); started.current = { ready, done }; }
   const [asking, setAsking] = useState(null); // { name, answer } while asking about unsaved changes
   const afterSave = useRef(null); // told true once the song is saved, false if saving is given up
   const [dropping, setDropping] = useState(false);
+  const [finding, setFinding] = useState(false); // the find bar is open
   const [theme, setTheme] = useState(() => getPref('theme', 'system'));
   const [newVersion, setNewVersion] = useState(null); // a newer release found by the start-up check
   const narrow = useMedia('(max-width: 1180px)');
@@ -160,30 +162,20 @@ export function App() {
 
   // `saved` = { name, version } when the file came from the library.
   const openInto = useCallback(async (file, saved, progress) => {
-    const ext = extension(file.name);
-    const name = baseName(file.name);
-    if (file.data.byteLength > LIMITS.fileBytes) throw new Error('It is too large.');
-    if (ext === 'chartshift') {
-      const doc = await loadProject(file.data);
+    const read = await readFile(file, progress);
+    const { name } = read;
+    if (read.kind === 'song') {
+      const { doc } = read;
       showDoc({ ...doc, name, savedAs: saved?.name ?? null, baseVersion: saved?.version ?? null, status: `Opened ${name}: ${plural(doc.pages.length, 'page')}.` });
       if (doc.write) setInspectorTab('write');
       return;
     }
-    const ids = { piece: 1, group: 1, page: 1 };
-    if (CHORDPRO_EXT.has(ext)) {
-      if (file.data.byteLength > LIMITS.chordProBytes) throw new Error('It is too large to be a ChordPro text file.');
-      // A ChordPro file is a written song: its text stays editable on the Write tab.
-      const { meta, text } = splitChordPro(new TextDecoder().decode(file.data));
-      startWritten({ ...newWrite(meta, text) }, meta.title || name, `Opened ChordPro song ${meta.title || name}. Edit its words and chords on the Write tab.`);
+    if (read.kind === 'written') {
+      startWritten(read.write, name, read.how === 'text' ? `Opened ${file.name}, with the chords put into the words. Check where they landed.`
+        : `Opened ChordPro song ${name}. Edit its words and chords on the Write tab.`);
       return;
     }
-    if (ext === 'txt') {
-      if (file.data.byteLength > LIMITS.chordProBytes) throw new Error('It is too large to be a song.');
-      startWritten(newWrite({ title: name }, pastedSongText(new TextDecoder().decode(file.data))), name, `Opened ${file.name}, with the chords put into the words. Check where they landed.`);
-      return;
-    }
-    const atlases = [];
-    const { pages: imported, notes } = await (ext === 'pdf' ? importPdf : importImage)(file.data, ids, atlases, progress);
+    const { pages: imported, atlases, ids, notes } = read;
     const count = imported.reduce((n, p) => n + p.pieces.length, 0);
     const extras = [
       notes.straightened && `straightened ${plural(notes.straightened, 'page')}`,
@@ -235,13 +227,20 @@ export function App() {
   const open = useCallback(async () => {
     if (!(await confirmDiscard())) return;
     const file = await platform.openFile();
-    if (file) await loadFile(file);
+    if (file?.library) await openRef.current(file.library, true);
+    else if (file) await loadFile(file);
   }, [loadFile, confirmDiscard]);
+  const openRef = useRef(null);
 
   // Test runs (?debug) hand files in directly instead of through the file dialog.
   useEffect(() => {
-    if (new URLSearchParams(location.search).has('debug')) window.__openFile = (name, data) => loadFile({ name, data });
-  }, [loadFile]);
+    if (new URLSearchParams(location.search).has('debug')) {
+      window.__openFile = (name, data) => loadFile({ name, data });
+      window.__makePdf = () => exportPdf(editor.getState().pages, editor.atlases, null, 'Test');
+      window.__addFiles = (files) => addRef.current(files);
+    }
+  }, [editor, loadFile]);
+  const addRef = useRef(null);
 
   const openSample = useCallback(async () => {
     if (!(await confirmDiscard())) return;
@@ -249,8 +248,8 @@ export function App() {
     await loadFile({ name: 'Sample chart.pdf', data: new Uint8Array(await response.arrayBuffer()) });
   }, [loadFile, confirmDiscard]);
 
-  const openFromLibrary = useCallback(async (name) => {
-    if (!(await confirmDiscard())) return;
+  const openFromLibrary = useCallback(async (name, asked = false) => {
+    if (asked !== true && !(await confirmDiscard())) return;
     setDialog(null);
     let file;
     try {
@@ -260,6 +259,54 @@ export function App() {
     }
     await loadFile({ name: `${name}.chartshift`, data: file.data }, { name, version: file.version });
   }, [editor, loadFile, confirmDiscard]);
+
+  openRef.current = openFromLibrary;
+
+  // A song double-clicked in Explorer.
+  useEffect(() => platform.watchOpenedFiles(async (file) => {
+    await started.current.ready;
+    if (!(await confirmDiscard())) return;
+    setDialog(null);
+    setPerform(null);
+    if (file.library) await openRef.current(file.library, true);
+    else await loadFile(file);
+  }), [loadFile, confirmDiscard]);
+
+  // Many files into the library at once: files = [{ name, read }]. Names that
+  // are already there are left alone. Returns what happened, in words.
+  const addToLibrary = useCallback(async (files) => {
+    let report = '';
+    await run('Adding songs…', async (progress) => {
+      const added = [], there = [], failed = [];
+      for (const [i, file] of files.entries()) {
+        progress(`Adding ${file.name} (${i + 1} of ${files.length})…`);
+        try {
+          if (!OPENABLE.test(file.name)) throw new Error('it is not a kind of file ChartShift can open');
+          if (await platform.library.exists(baseName(file.name))) { there.push(baseName(file.name)); continue; }
+          const read = await readFile({ name: file.name, data: await file.read() }, (text) => progress(`${file.name} (${i + 1} of ${files.length}): ${text}`));
+          let doc = read.kind === 'song' ? read.doc : read;
+          if (read.kind === 'written') {
+            const ed = createEditor();
+            ed.startWriting(read.write, { name: read.name });
+            doc = { pages: ed.getState().pages, atlases: [], ids: ed.ids, write: ed.getState().write };
+          }
+          const data = await saveProject({ pages: doc.pages, atlases: doc.atlases, ids: doc.ids, write: doc.write || null });
+          const result = await platform.library.write(baseName(file.name), data, { expect: null, onConflict: 'ask' });
+          if (result.conflict) there.push(baseName(file.name)); else added.push(result.name);
+        } catch (error) {
+          console.error(error);
+          failed.push(`${file.name} (${error.message.replace(/\.$/, '')})`);
+        }
+      }
+      report = [`Added ${plural(added.length, 'song')} to the library.`,
+        there.length && `${there.length === 1 ? `“${there[0]}” was` : `${there.length} were`} already there and left as ${there.length === 1 ? 'it was' : 'they were'}.`,
+        failed.length && `Could not add: ${failed.join('; ')}.`].filter(Boolean).join(' ');
+      editor.set({ status: report });
+    });
+    return report;
+  }, [editor, run]);
+
+  addRef.current = addToLibrary;
 
   // Saves to the library. `expect` is the version this editor last read or
   // wrote under that name; if the library's copy is now different (changed on
@@ -292,7 +339,7 @@ export function App() {
   const savePdf = useCallback(() => run('Making PDF…', async (progress) => {
     if (editor.getState().editing) editor.endEdit();
     const st = editor.getState();
-    const data = await exportPdf(st.pages, editor.atlases, progress);
+    const data = await exportPdf(st.pages, editor.atlases, progress, st.name || 'Untitled');
     const saved = await platform.saveFile({ kind: 'pdf', suggestedName: `${st.name || 'Untitled'}.pdf`, data });
     if (saved) editor.set({ status: `Saved PDF ${saved.name}.` });
   }), [editor, run]);
@@ -574,6 +621,11 @@ export function App() {
       depth = 0;
       setDropping(false);
       const file = e.dataTransfer.files[0];
+      if (e.dataTransfer.files.length > 1 && !editor.getState().busy) {
+        await addToLibrary(platform.droppedFiles(e.dataTransfer.files));
+        setDialog('library');
+        return;
+      }
       if (!file) return;
       if (editor.getState().busy) return editor.set({ status: 'Still finishing something else. Drop the file again in a moment.' });
       if (!OPENABLE.test(file.name)) return editor.set({ status: `“${file.name}” is not a kind of file ChartShift can open. Use a PDF, picture, ChordPro, text or ChartShift file.` });
@@ -588,7 +640,7 @@ export function App() {
     window.addEventListener('dragleave', leave);
     window.addEventListener('drop', drop);
     return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragover', over); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', drop); };
-  }, [editor, loadFile, confirmDiscard]);
+  }, [editor, loadFile, confirmDiscard, addToLibrary]);
 
   const stepZoom = useCallback((direction) => {
     const current = editor.getState().zoom;
@@ -652,7 +704,9 @@ export function App() {
       }
       const parked = await platform.recovery.load();
       if (!parked) return;
-      if (window.confirm(`ChartShift closed with unsaved changes to “${parked.meta.name || 'Untitled'}”. Bring them back?`)) {
+      const back = await new Promise((resolve) => setRecovering({ name: parked.meta.name || 'Untitled song', answer: resolve }));
+      setRecovering(null);
+      if (back) {
         try {
           const doc = await loadProject(parked.data);
           showDoc({ ...doc, name: parked.meta.name, savedAs: parked.meta.savedAs, baseVersion: parked.meta.baseVersion, status: 'Unsaved work restored. Save it to keep it.' }, { keepRecovery: true });
@@ -665,7 +719,7 @@ export function App() {
       } else {
         await recovery.clear();
       }
-    })();
+    })().catch((error) => console.error(error)).finally(() => started.current.done());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -681,6 +735,7 @@ export function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
         if (mod && key === 's' && st.pages && !st.busy) { done(); saveSong(e.shiftKey); }
         else if (mod && e.shiftKey && key === 'd') { done(); setDialog('debug'); }
+        else if (mod && key === 'f' && st.pages) { done(); setFinding(true); }
         return;
       }
       if (st.busy) return;
@@ -694,6 +749,7 @@ export function App() {
       if (mod) {
         if (key === 's') { done(); saveSong(e.shiftKey); }
         else if (key === 'e') { done(); savePdf(); }
+        else if (key === 'f') { done(); setFinding(true); }
         else if (key === 'p') { done(); print(); }
         else if (key === 'z') { done(); if (e.shiftKey) editor.redo(); else editor.undo(); }
         else if (key === 'y') { done(); editor.redo(); }
@@ -816,6 +872,7 @@ export function App() {
             { label: 'Export as ChordPro (.cho)', icon: 'music', disabled: !hasDoc, onSelect: saveChordPro },
             { label: 'Open the sample chart', icon: 'page', onSelect: openSample },
             { label: `Colours: ${{ system: 'same as Windows', light: 'light', dark: 'dark' }[theme]}`, icon: theme === 'dark' ? 'moon' : 'sun', onSelect: () => { const next = { system: 'light', light: 'dark', dark: 'system' }[theme]; setTheme(next); setPref('theme', next); applyTheme(next); editor.set({ status: `Colours: ${{ system: 'the same as Windows', light: 'light', dark: 'dark' }[next]}.` }); } },
+            { label: 'Find and replace…', icon: 'search', shortcut: 'Ctrl+F', disabled: !hasDoc, onSelect: () => setFinding(true) },
             { label: 'Keyboard and mouse…', icon: 'keyboard', shortcut: 'F1', onSelect: () => setDialog('shortcuts') },
             { label: 'Check for updates…', icon: 'update', onSelect: () => setDialog('update') },
             { label: 'Debug console…', icon: 'alert', shortcut: 'Ctrl+Shift+D', onSelect: () => setDialog('debug') },
@@ -898,6 +955,7 @@ export function App() {
       )}
 
       <div className="body">
+        {hasDoc && finding && <FindBar editor={editor} pages={pages} write={state.write} onClose={() => { setFinding(false); document.querySelectorAll('.sheet canvas')[editor.getState().activePage]?.focus({ preventScroll: true }); }} />}
         <main className="workspace" id="workspace" tabIndex={-1} ref={workspace} aria-busy={!!busy}>
           {hasDoc ? (
             pages.map((page, index) => (
@@ -926,6 +984,7 @@ export function App() {
           onSetlistPdf={(s) => { setDialog(null); setlistPdf(s); }}
           onSetlistPrint={(s) => { setDialog(null); setlistPrint(s); }}
           onPerform={(s) => { setDialog(null); performSetlist(s); }}
+          onAddFiles={async () => { const files = await platform.pickFiles(); return files.length ? addToLibrary(files) : ''; }}
           notify={(status) => editor.set({ status })} />
       )}
       {dialogType === 'sheet' && (
@@ -958,6 +1017,7 @@ export function App() {
           onPrint={(choice) => { setDialog(null); printDocs(dialog.docs, choice, dialog.label); }} />
       )}
 
+      {recovering && <RecoverDialog name={recovering.name} onAnswer={recovering.answer} />}
       {asking && <UnsavedDialog name={asking.name} onAnswer={asking.answer} />}
       {menu && <ContextMenu x={menu.at.x} y={menu.at.y} label="Page menu" items={menu.items} onClose={closeMenu} />}
       {perform && <PerformView title={perform.title} songs={perform.songs} onClose={() => setPerform(null)} />}

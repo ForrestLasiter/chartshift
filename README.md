@@ -29,6 +29,7 @@ Other scripts: `npm test` (unit tests), `node scripts/song-to-text.mjs <song.cha
 
 - **Rearrange**: grab by section, block, line, word or letter; drag, nudge, resize, copy, erase; add text boxes; add, reorder and delete pages. Drag a selection onto another page to move it there (the view scrolls if you drag to its edge). Pages sit next to each other when the window is wide enough; the two-page button zooms to fit two across.
 - **Change it where you see it**: double-click a chord or a word to retype it in the same font (the rest of the line makes room), right-click for everything else, and change the key from the toolbar. F1 lists every shortcut.
+- **Find and replace** (Ctrl+F): words or a chord, on a chart or in a typed song.
 - **Highlighter and pen**: draw on the page; the marks move, erase and print like anything else.
 - **Perform** (F5): the song or a whole setlist full screen, one page, two pages or scrolling, turned with the keyboard, mouse or a page-turner pedal. Dark pages, live key change, metronome, tap tempo and auto-scroll.
 - **Light and dark** colours, following Windows unless you choose (More menu).
@@ -38,6 +39,8 @@ Other scripts: `npm test` (unit tests), `node scripts/song-to-text.mjs <song.cha
 - **Layout**: fit a song on one page, or large print.
 - **ChordPro**: open `.cho`/`.chopro` files and export to `.cho`.
 - **Finding songs**: the library searches titles, writers and the words themselves, shows each song's key, sorts, and keeps favourites. A setlist can give each song its own key and a note.
+- **Add files** to the library many at once (or drop several on the window). Double-clicking a `.chartshift` file in Explorer opens it here.
+- **PDFs with their words in them**: a saved PDF can be searched and copied from, and opens again with its chords known.
 - **Library**: every song and setlist lives in one folder (`Documents\ChartShift Library` by default). Export/import the whole library as a zip, or keep the folder inside OneDrive/Google Drive/Dropbox to sync. Setlists save or print as one PDF.
 - **Autosave**: unsaved work is parked 15 seconds after a change and offered back after a crash. Saving the song, opening another, or choosing to close without saving discards the parked copy.
 

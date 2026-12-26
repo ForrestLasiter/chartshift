@@ -240,6 +240,29 @@ const checks = {
     assert.equal(report.newer.shortcuts, 'Keyboard and mouse');
     assert.deepEqual(report.newer.dropped, { name: 'Dropped', text: 'Verse 1\n[G]Hello th[C]ere world\n' });
   },
+  'words are found and replaced, and it can be undone': () => {
+    const n = report.newer;
+    assert.equal(n.phrase, '1 of 2');
+    assert.ok(n.phraseSelected >= 8);
+    assert.equal(n.findUnnamed, 0);
+    assert.match(n.replaced[0], /^Replaced \d/);
+    assert.ok(n.replaced[1] >= 1);
+    assert.equal(n.replaceUndone, 0);
+  },
+  'a saved PDF keeps its words: opened again, every chord is known without OCR': () => {
+    const [before, after] = report.newer.pdfChords;
+    assert.equal(after, before);
+    assert.ok(report.newer.pdfWords.includes('Morning'), report.newer.pdfWords.join());
+  },
+  'songs opened from Explorer open here, and library songs save back to the library': () => {
+    assert.deepEqual(report.explorer, [['From Explorer', null], ['Newer check', 'Newer check']]);
+  },
+  'many files are added to the library at once, with a report': () => {
+    const n = report.newer;
+    assert.match(n.many, /^Added 2 songs to the library\. “Newer check” was already there/);
+    assert.match(n.many, /Could not add: Bad\.pdf/);
+    assert.deepEqual(n.manyThere, [true, true]);
+  },
   'the camera and the microphone are refused': () => {
     // Refused by the app, or (on a PC without one) not there at all; never granted.
     for (const device of ['camera', 'microphone']) assert.ok(['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(report.devices[device]), `${device}: ${report.devices[device]}`);

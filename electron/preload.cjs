@@ -5,6 +5,15 @@ const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld('chartshift', {
   openFile: call('file:open'),
   saveFile: call('file:save'),
+  pickFiles: call('file:pickMany'),
+  readPicked: call('file:readPicked'),
+  // A file opened from Explorer: ask for one now, and be told when another comes.
+  waitingFile: call('file:waiting'),
+  onWaitingFile: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on('file:waiting', wrapped);
+    return () => ipcRenderer.removeListener('file:waiting', wrapped);
+  },
   print: call('print'),
   readClipboardText: call('clipboard:readText'),
   writeClipboardText: call('clipboard:writeText'),

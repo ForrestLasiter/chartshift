@@ -223,7 +223,7 @@ function SetlistSongs({ setlist, known, infos, onChange }) {
   );
 }
 
-export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, onPerform, notify }) {
+export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, onPerform, onAddFiles, notify }) {
   const [tab, setTab] = useState('songs');
   const [infos, setInfos] = useState(() => new Map());
   const [sort, setSort] = useState(() => getPref('librarySort', 'name'));
@@ -315,6 +315,7 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                 <Icon name="search" />
                 <input type="search" value={search} placeholder="Search by title, writer or a line of the words" onChange={(e) => setSearch(e.target.value)} />
               </label>
+              <button type="button" className="btn outline" title="Add PDFs, pictures, ChordPro, text or ChartShift files, as many as you like" onClick={guard(async () => { const report = await onAddFiles(); if (report) { say(report); await refresh(); } })}><Icon name="plus" />Add files…</button>
               <button type="button" className="btn outline" aria-pressed={onlyStarred} onClick={() => setOnlyStarred(!onlyStarred)}><Icon name="star" />Favourites</button>
               <label className="inline">Sort by
                 <select value={sort} onChange={(e) => { setSort(e.target.value); setPref('librarySort', e.target.value); }}>
@@ -640,6 +641,23 @@ export function UnsavedDialog({ name, onAnswer }) {
         </>
       )}>
       <div className="modal-body"><p>It has changes that are not saved. If you don’t save them, they are lost.</p></div>
+    </Modal>
+  );
+}
+
+// ChartShift closed with work that was never saved. Escape keeps the work:
+// throwing it away takes a deliberate choice.
+export function RecoverDialog({ name, onAnswer }) {
+  return (
+    <Modal title="Bring back your unsaved work?" onClose={() => onAnswer(true)}
+      footer={(
+        <>
+          <button type="button" className="btn danger" onClick={() => onAnswer(false)}>Throw it away</button>
+          <span className="grow" />
+          <button type="button" className="btn primary" onClick={() => onAnswer(true)}>Bring it back</button>
+        </>
+      )}>
+      <div className="modal-body"><p>ChartShift closed before the changes to “{name}” were saved. They were kept.</p></div>
     </Modal>
   );
 }

@@ -21,6 +21,29 @@ export async function openFile() {
   });
 }
 
+/** Files for the library: [{ name, read }], picked by the user. */
+export async function pickFiles() {
+  if (api) return (await api.pickFiles()).map((name, i) => ({ name, read: async () => (await api.readPicked(i)).data }));
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.onchange = () => resolve(droppedFiles(input.files));
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+export const droppedFiles = (files) => [...files].map((file) => ({ name: file.name, read: async () => new Uint8Array(await file.arrayBuffer()) }));
+
+/** Calls back with each file opened from Explorer. Returns a function that stops. */
+export function watchOpenedFiles(onFile) {
+  if (!api?.waitingFile) return () => {};
+  const ask = async () => { const file = await api.waitingFile(); if (file) onFile(file); };
+  const stop = api.onWaitingFile(() => ask().catch((error) => console.error(error)));
+  ask().catch((error) => console.error(error));
+  return stop;
+}
+
 /** Saves a file that leaves the library. kind: 'pdf' | 'cho' | 'log'. */
 export async function saveFile({ kind, suggestedName, data }) {
   if (api) return api.saveFile({ kind, suggestedName, data });

@@ -39,6 +39,12 @@ const setlistPath = (name) => path.join(libraryDir(), safeName(name) + SETLIST);
 const { HYMNALS, readHymnalsIn, mergeHymnalsInto } = store;
 const hymnalsPath = () => path.join(libraryDir(), HYMNALS);
 
+// The song's name when a file is one of the library's own, else null.
+function songNameOf(file) {
+  const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  return file.toLowerCase().endsWith(SONG) && same(path.dirname(file), libraryDir()) ? path.basename(file).slice(0, -SONG.length) : null;
+}
+
 async function readSong(name) {
   const file = songPath(name);
   const { size } = await fs.stat(file);
@@ -252,4 +258,4 @@ function register(getWindow, handle) {
   handle('recovery:clear', clearRecovery);
 }
 
-module.exports = { register, libraryDir, clearRecovery, readSettings, writeSettings };
+module.exports = { songNameOf, register, libraryDir, clearRecovery, readSettings, writeSettings };

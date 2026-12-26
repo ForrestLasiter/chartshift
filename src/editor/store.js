@@ -10,6 +10,7 @@ import { installWriting } from './writing.js';
 import { installSheetMusic } from './sheetmusic.js';
 import { installPaste } from './paste.js';
 import { installQuick } from './quick.js';
+import { installFind } from './find.js';
 import { INK_STYLES, installInk } from './ink.js';
 
 const MAX_UNDO = 200;
@@ -478,6 +479,7 @@ export function createEditor() {
   installSheetMusic(ed);
   installPaste(ed);
   installQuick(ed);
+  installFind(ed);
   installInk(ed);
   return ed;
 }

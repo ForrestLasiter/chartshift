@@ -91,6 +91,14 @@ function safeName(name) {
 }
 
 /** Parses and sanity-checks a setlist file. Throws a readable error if it is not one. */
+// The song or chart named on the command line, as when a file is opened from
+// Explorer. Options and anything ChartShift cannot open are passed over.
+const OPEN_EXT = ['chartshift', 'pdf', 'png', 'jpg', 'jpeg', 'cho', 'chopro', 'crd', 'pro', 'txt'];
+function fileFromArgs(argv) {
+  return (argv || []).slice(1).reverse().find((arg) => typeof arg === 'string' && !arg.startsWith('-') && nodePath.isAbsolute(arg)
+    && OPEN_EXT.includes(nodePath.extname(arg).slice(1).toLowerCase())) || null;
+}
+
 function parseSetlist(text) {
   if (text.length > LIMITS.setlistBytes) throw new Error('The setlist file is too large.');
   let data;
@@ -249,6 +257,6 @@ ${css}
 module.exports = {
   APP_ORIGIN, DEV_ORIGIN, CONTENT_SECURITY_POLICY, LIMITS, SONG_EXT, SETLIST_EXT,
   isTrustedUrl, isInside, resolveAppPath, createSerialQueue,
-  safeName, parseSetlist, formatSetlist, parseHymnals, planZipImport, decideWrite, copyName,
+  OPEN_EXT, fileFromArgs, safeName, parseSetlist, formatSetlist, parseHymnals, planZipImport, decideWrite, copyName,
   checkPrintPages, buildPrintHtml,
 };

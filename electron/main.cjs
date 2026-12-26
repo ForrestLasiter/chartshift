@@ -16,7 +16,7 @@ const TESTING = !!(SMOKE || SHOTS);
 const DIST = path.join(__dirname, '..', 'dist');
 
 const OPEN_FILTERS = [
-  { name: 'Songs, PDFs, images and text', extensions: ['chartshift', 'pdf', 'png', 'jpg', 'jpeg', 'cho', 'chopro', 'crd', 'pro', 'txt'] },
+  { name: 'Songs, PDFs, images and text', extensions: safety.OPEN_EXT },
   { name: 'ChartShift songs', extensions: ['chartshift'] },
   { name: 'PDF documents', extensions: ['pdf'] },
   { name: 'Images', extensions: ['png', 'jpg', 'jpeg'] },
@@ -104,7 +104,7 @@ function createWindow() {
   if (TESTING) {
     const harness = require('./harness.cjs');
     const preload = path.join(__dirname, 'preload.cjs');
-    if (SMOKE) harness.runSmoke(win, { output: SMOKE, withPrintWindow, preload, pretendVersion: (version) => { pretendVersion = version; } });
+    if (SMOKE) harness.runSmoke(win, { output: SMOKE, withPrintWindow, preload, pretendVersion: (version) => { pretendVersion = version; }, openFromExplorer: (file) => { waiting = file; win.webContents.send('file:waiting'); } });
     else harness.runShots(win, { folder: SHOTS });
   }
   win.on('close', (event) => {
@@ -160,9 +160,42 @@ handle('file:open', async () => {
     filters: OPEN_FILTERS,
   });
   if (result.canceled || !result.filePaths.length) return null;
-  const filePath = result.filePaths[0];
+  return readOpened(result.filePaths[0]);
+});
+
+// A file the user chose. One of the library's own songs is opened as such, so
+// saving puts it back where it came from.
+async function readOpened(filePath) {
+  const inLibrary = library.songNameOf(filePath);
+  if (inLibrary) return { library: inLibrary };
   const { size } = await fs.stat(filePath);
   if (size > safety.LIMITS.songBytes) throw new Error(`${path.basename(filePath)} is too large to open (over ${Math.round(safety.LIMITS.songBytes / 1048576)} MB).`);
+  return { name: path.basename(filePath), data: await fs.readFile(filePath) };
+}
+
+// A file opened from Explorer: kept until the page asks for it, since the page
+// may still be loading (or busy asking about unsaved changes).
+let waiting = safety.fileFromArgs(process.argv);
+handle('file:waiting', async () => {
+  const filePath = waiting;
+  waiting = null;
+  return filePath ? readOpened(filePath) : null;
+});
+
+// Many files at once, for the library. The page gets their names and asks for
+// each in turn; it can only have the files that were picked.
+let picked = [];
+handle('file:pickMany', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Add songs to the library', defaultPath: app.getPath('documents'), properties: ['openFile', 'multiSelections'], filters: OPEN_FILTERS,
+  });
+  picked = result.canceled ? [] : result.filePaths.slice(0, 500);
+  return picked.map((file) => path.basename(file));
+});
+handle('file:readPicked', async (_e, index) => {
+  const filePath = Number.isInteger(index) ? picked[index] : null;
+  if (!filePath) throw new Error('That file was not picked.');
+  if ((await fs.stat(filePath)).size > safety.LIMITS.songBytes) throw new Error('It is too large.');
   return { name: path.basename(filePath), data: await fs.readFile(filePath) };
 });
 
@@ -259,7 +292,22 @@ handle('print', (_e, pages) => withPrintWindow(pages, (printWin, uniform) => new
   printWin.webContents.print(options, (success, reason) => resolve({ success, reason }));
 })));
 
+// One ChartShift at a time: opening a song from Explorer while it is running
+// hands the song to the window that is already there.
+const only = TESTING || DEV || app.requestSingleInstanceLock();
+if (!only) app.quit();
+app.on('second-instance', (_event, argv) => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  const file = safety.fileFromArgs(argv);
+  if (!file) return;
+  waiting = file;
+  win.webContents.send('file:waiting');
+});
+
 app.whenReady().then(() => {
+  if (!only) return;
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
     const target = url.host === 'chartshift' ? safety.resolveAppPath(DIST, url.pathname) : null;
