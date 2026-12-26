@@ -9,6 +9,8 @@ import { installMusic } from './music.js';
 import { installWriting } from './writing.js';
 import { installSheetMusic } from './sheetmusic.js';
 import { installPaste } from './paste.js';
+import { installQuick } from './quick.js';
+import { INK_STYLES, installInk } from './ink.js';
 
 const MAX_UNDO = 200;
 export const LEVELS = ['section', 'block', 'line', 'word', 'letter'];
@@ -27,7 +29,9 @@ export function createEditor() {
     zoom: 1,
     activePage: 0,
     editing: null, // { pageIndex, piece, isNew }
+    quick: null, // the box for changing one chord or word (see quick.js)
     textStyle: { ...DEFAULT_TEXT_STYLE },
+    inkStyles: INK_STYLES, // how the highlighter and the pen draw
     name: '',
     savedAs: null, // name in the library, once saved there
     baseVersion: null, // version of the library copy this song was last read from or saved as
@@ -90,7 +94,16 @@ export function createEditor() {
     ed.transient = {};
     undoStack.length = 0;
     redoStack.length = 0;
-    set({ pages, selection: new Set(), activePage: 0, editing: null, name, savedAs, baseVersion, write, layoutEdited: false, dirty: false, status });
+    set({ pages, selection: new Set(), activePage: 0, editing: null, quick: null, name, savedAs, baseVersion, write, layoutEdited: false, dirty: false, status });
+  };
+
+  /** Puts the song away and goes back to the start screen. */
+  ed.closeDoc = () => {
+    ed.atlases = [];
+    ed.transient = {};
+    undoStack.length = 0;
+    redoStack.length = 0;
+    set({ pages: null, selection: new Set(), activePage: 0, editing: null, quick: null, name: '', savedAs: null, baseVersion: null, write: null, layoutEdited: false, dirty: false, tool: 'select', status: 'Open a PDF, image or song to begin.' });
   };
 
   const selectedOn = (page) => page.pieces.filter((p) => state.selection.has(p.id));
@@ -114,6 +127,12 @@ export function createEditor() {
     if (level === 'letter') return pieces.map((p) => p.id);
     const keys = new Set(pieces.map((p) => groupKey(p, level)));
     return state.pages[pageIndex].pieces.filter((p) => keys.has(groupKey(p, level))).map((p) => p.id);
+  };
+
+  /** Selects the group around one piece at a given level, leaving the chosen level alone. */
+  ed.selectAt = (pageIndex, piece, level) => {
+    const key = groupKey(piece, level);
+    ed.select(state.pages[pageIndex].pieces.filter((p) => groupKey(p, level) === key).map((p) => p.id), { pageIndex });
   };
 
   // Keyboard selection: step to the next or previous group in reading order.
@@ -238,7 +257,7 @@ export function createEditor() {
       if (p.kind === 'text') {
         scaled.size = Math.max(4, Math.round(p.size * f * 10) / 10);
         Object.assign(scaled, measureText(scaled));
-      }
+      } else if (p.kind === 'ink') scaled.width = p.width * f;
       return scaled;
     });
     commit(pages, { status: `Resized to ${Math.round(f * 100)}%.` });
@@ -309,7 +328,7 @@ export function createEditor() {
   const restore = (step, verb) => {
     const { pages, write, layoutEdited, done } = step;
     const what = done ? `: ${done.replace(/\.$/, '')}` : '';
-    set({ pages, write, layoutEdited, selection: new Set(), editing: null, dirty: true, activePage: Math.min(state.activePage, pages.length - 1), status: `${verb}${what}.` });
+    set({ pages, write, layoutEdited, selection: new Set(), editing: null, quick: null, dirty: true, activePage: Math.min(state.activePage, pages.length - 1), status: `${verb}${what}.` });
   };
   ed.undo = () => {
     if (state.editing) ed.endEdit();
@@ -458,6 +477,8 @@ export function createEditor() {
   installWriting(ed);
   installSheetMusic(ed);
   installPaste(ed);
+  installQuick(ed);
+  installInk(ed);
   return ed;
 }
 

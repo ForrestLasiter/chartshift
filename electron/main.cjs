@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, net, Menu, screen, session } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, net, Menu, powerSaveBlocker, screen, session } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs/promises');
@@ -16,11 +16,11 @@ const TESTING = !!(SMOKE || SHOTS);
 const DIST = path.join(__dirname, '..', 'dist');
 
 const OPEN_FILTERS = [
-  { name: 'Songs, PDFs, images and ChordPro', extensions: ['chartshift', 'pdf', 'png', 'jpg', 'jpeg', 'cho', 'chopro', 'crd', 'pro'] },
+  { name: 'Songs, PDFs, images and text', extensions: ['chartshift', 'pdf', 'png', 'jpg', 'jpeg', 'cho', 'chopro', 'crd', 'pro', 'txt'] },
   { name: 'ChartShift songs', extensions: ['chartshift'] },
   { name: 'PDF documents', extensions: ['pdf'] },
   { name: 'Images', extensions: ['png', 'jpg', 'jpeg'] },
-  { name: 'ChordPro', extensions: ['cho', 'chopro', 'crd', 'pro'] },
+  { name: 'ChordPro and text', extensions: ['cho', 'chopro', 'crd', 'pro', 'txt'] },
 ];
 const SAVE_KINDS = {
   pdf: { title: 'Save as PDF', filters: [{ name: 'PDF document', extensions: ['pdf'] }] },
@@ -135,6 +135,21 @@ handle('debug:info', () => ({
   os: `${process.platform} ${require('os').release()}`, arch: process.arch, packaged: app.isPackaged,
 }));
 handle('debug:devtools', () => { if (win) win.webContents.openDevTools({ mode: 'detach' }); });
+// Perform mode: the whole screen, which must not dim or lock while playing.
+let awake = null;
+let wasFullScreen = false;
+function present(on) {
+  if (on && awake == null) {
+    awake = powerSaveBlocker.start('prevent-display-sleep');
+    wasFullScreen = win.isFullScreen();
+    if (!TESTING) win.setFullScreen(true);
+  } else if (!on && awake != null) {
+    powerSaveBlocker.stop(awake);
+    awake = null;
+    if (!TESTING && win && !win.isDestroyed()) win.setFullScreen(wasFullScreen);
+  }
+}
+listen('present', (_e, on) => present(!!on));
 listen('title', (_e, title) => { if (win) win.setTitle(String(title).slice(0, 200)); });
 
 handle('file:open', async () => {

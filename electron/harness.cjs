@@ -484,6 +484,119 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion }) {
     } catch (error) { return { pageError: String(error && error.stack || error) }; } })()`);
     if (report.church.pageError) throw new Error('church checks failed: ' + report.church.pageError);
 
+    // Working right on the page, playing from the screen, and the library's
+    // keys and setlists.
+    report.newer = await page(`(async () => { try {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const S = () => __editor.getState();
+      const idle = async () => { await sleep(100); for (let i = 0; i < 600 && document.querySelector('.busy'); i++) await sleep(50); await sleep(250); };
+      const until = async (test) => { for (let i = 0; i < 100 && !test(); i++) await sleep(50); return test(); };
+      const dialog = () => document.querySelector('dialog[open]');
+      const nameOf = (x) => x.getAttribute('aria-label') || (x.querySelector('.menu-label') || x).textContent.trim();
+      const press = (name, scope = document) => { const el = [...scope.querySelectorAll('button, [role=tab], [role=menuitem], [role=radio]')].find((x) => nameOf(x) === name); if (!el) throw new Error('no control named ' + name); el.click(); };
+      const type = (el, value) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value); el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); };
+      const key = (k, mods = {}, target = document.body) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
+      const fire = (kind, x, y, mods = {}) => { const canvas = document.querySelector('.sheet canvas'), r = canvas.getBoundingClientRect(), z = S().zoom; const E = kind === 'dblclick' ? MouseEvent : PointerEvent; canvas.dispatchEvent(new E(kind, { bubbles: true, cancelable: true, clientX: r.left + x * z, clientY: r.top + y * z, button: 0, pointerId: 1, pointerType: 'mouse', ...mods })); };
+      const unnamed = (scope) => [...scope.querySelectorAll('button, select, input')].filter((b) => !(nameOf(b) || (b.labels && b.labels.length))).length;
+      const quick = async (value) => { type(document.querySelector('.quick input'), value); await sleep(60); document.querySelector('.quick').requestSubmit(); await sleep(150); };
+      const r = {};
+      press('More file actions'); await sleep(200); press('Open the sample chart'); await idle();
+      document.querySelector('.workspace').scrollTop = 0;
+      // Double-click a chord, get it wrong, then right.
+      const first = __editor.chordList()[0];
+      fire('dblclick', first.x + 2, first.y + 2); await sleep(150);
+      r.quickLabel = document.querySelector('.quick').getAttribute('aria-label');
+      r.quickUnnamed = unnamed(document.querySelector('.quick'));
+      await quick('zzz');
+      r.quickError = document.querySelector('.quick .error').textContent;
+      await quick('G/B');
+      r.quickChord = __editor.chordList()[0].text;
+      // Change a word to a longer one: the rest of its line makes room.
+      const word = S().pages[0].pieces.find((p) => p.t === 'light'), after = () => S().pages[0].pieces.find((p) => p.t === 'hills').x;
+      const before = after();
+      fire('dblclick', word.x + 1, word.y + 2); await sleep(150);
+      await quick('brightness');
+      const typed = S().pages[0].pieces.find((p) => p.text === 'brightness');
+      r.word = { font: typed.font, bold: typed.bold, pushed: after() - before };
+      // The right-click menu.
+      const c = __editor.chordList()[1];
+      fire('contextmenu', c.x + 2, c.y + 3, { button: 2 }); await sleep(200);
+      const list = document.querySelector('.menu-list.context');
+      r.menu = [...list.querySelectorAll('[role=menuitem]')].map(nameOf);
+      const box = list.getBoundingClientRect();
+      r.menuFits = box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+      key('Escape', {}, document.activeElement); await sleep(150);
+      r.menuClosed = !document.querySelector('.menu-list.context');
+      // Highlighter.
+      key('h'); await sleep(150);
+      fire('pointerdown', 80, 192); fire('pointermove', 160, 193); fire('pointermove', 240, 192); fire('pointerup', 240, 192); await sleep(100);
+      r.ink = S().pages[0].pieces.filter((p) => p.kind === 'ink').length;
+      r.inkBar = !!document.querySelector('[aria-label="Highlighter style"]');
+      key('Escape'); await sleep(100);
+      r.toolAfterEscape = S().tool;
+      // The key, from the toolbar.
+      const keyBox = document.querySelector('[aria-label="Key"]');
+      r.keyWas = keyBox.selectedOptions[0].textContent;
+      press('Up a half step'); await sleep(200);
+      r.keyIs = document.querySelector('[aria-label="Key"]').selectedOptions[0].textContent;
+      // Ctrl and the wheel zoom without losing the spot under the pointer.
+      const area = document.querySelector('.workspace'), sheet = () => document.querySelector('.sheet').getBoundingClientRect();
+      const at = { x: sheet().left + 200, y: sheet().top + 200 }, z0 = S().zoom, r0 = sheet();
+      for (let i = 0; i < 3; i++) area.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -40, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
+      r.zoomed = S().zoom / z0;
+      r.zoomDrift = Math.hypot((at.x - r0.left) / z0 - (at.x - sheet().left) / S().zoom, (at.y - r0.top) / z0 - (at.y - sheet().top) / S().zoom);
+      key('0', { ctrlKey: true }); await sleep(100);
+      // Leaving with changes asks first; Cancel stays, Save saves and goes on.
+      __editor.set({ savedAs: '', name: 'Newer check' });
+      window.__askInApp = true;
+      press('ChartShift: back to the start screen'); await until(dialog);
+      r.ask = dialog().querySelector('h2').textContent;
+      press('Cancel', dialog()); await sleep(200);
+      r.stayed = !!S().pages;
+      press('ChartShift: back to the start screen'); await until(dialog);
+      press('Save', dialog()); await until(() => dialog() && dialog().querySelector('form input'));
+      type(dialog().querySelector('input'), 'Newer check'); await sleep(80);
+      dialog().querySelector('form').requestSubmit();
+      await until(() => document.querySelector('.home')); await idle();
+      r.home = !!document.querySelector('.home') && !S().pages;
+      await until(() => document.querySelector('.song-card img'));
+      r.thumbs = document.querySelectorAll('.song-card img').length;
+      r.homeUnnamed = unnamed(document);
+      r.homeH1 = document.querySelectorAll('h1').length;
+      // A setlist that wants the song two half steps up, and one that is gone.
+      await window.chartshift.library.saveSetlist('Newer set', ['Newer check', 'Not there'], [{ shift: 2, note: 'Softly' }, null]);
+      r.setlist = (await window.chartshift.library.list()).setlists.find((s) => s.name === 'Newer set');
+      press('Library'); await sleep(500);
+      r.songKey = await until(() => { const row = [...document.querySelectorAll('.list.songs li')].find((li) => li.textContent.includes('Newer check')); return row && row.querySelector('.key-tag') && row.querySelector('.key-tag').lastChild.textContent; });
+      type(dialog().querySelector('input[type=search]'), 'every shadow starts'); await sleep(200);
+      r.foundByWords = [...document.querySelectorAll('.list.songs .name')].map((x) => x.textContent);
+      press('Setlists'); await sleep(200);
+      const pick = [...dialog().querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'Newer set'));
+      type(pick, 'Newer set'); await sleep(200);
+      r.setlistUnnamed = unnamed(dialog());
+      r.shiftShown = dialog().querySelector('.setlist-songs select').selectedOptions[0].textContent;
+      press('Perform', dialog()); await until(() => document.querySelector('dialog.perform[open]')); await sleep(600);
+      const stage = document.querySelector('dialog.perform');
+      r.perform = { key: stage.querySelector('.perform-key').textContent, note: stage.querySelector('.perform-note').textContent, unnamed: unnamed(stage), drawn: stage.querySelectorAll('.perform-stage canvas').length, title: stage.querySelector('h2').textContent, status: S().status };
+      const where = () => stage.querySelector('.perform-title').textContent;
+      const p1 = where(); key('PageDown', {}, document.activeElement); await sleep(300); r.perform.turned = where() !== p1;
+      key('d', {}, document.activeElement); await sleep(150); r.perform.night = stage.classList.contains('night');
+      key('d', {}, document.activeElement);
+      key('Escape', {}, document.activeElement); stage.dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(400);
+      r.performClosed = !document.querySelector('dialog.perform');
+      // The shortcuts sheet, and the dark colours.
+      key('F1'); await sleep(250);
+      r.shortcuts = dialog() && dialog().querySelector('h2').textContent;
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(250);
+      // A text file dropped on the window.
+      const dt = new DataTransfer(); dt.items.add(new File(['Verse 1' + String.fromCharCode(10) + 'G       C' + String.fromCharCode(10) + 'Hello there world'], 'Dropped.txt'));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); await until(() => S().pages); await idle();
+      r.dropped = { name: S().name, text: S().write && S().write.text };
+      window.__askInApp = false;
+      return r;
+    } catch (error) { return { pageError: String(error && error.stack || error) }; } })()`);
+    if (report.newer.pageError) throw new Error('newer checks failed: ' + report.newer.pageError);
+
     // Navigation away from the app is refused.
     await page(`location.href = 'https://example.com/'; 0`).catch(() => {});
     await sleep(400);
@@ -694,6 +807,33 @@ const SCENES = [
     for (let i = 0; i < 600 && document.querySelector('.busy'); i++) await __h.sleep(100);
     await __h.idle();
     await __h.press('Fit');`],
+  ['22-quick-chord', `
+    __editor.set({ dirty: false });
+    await __h.press('More file actions');
+    [...document.querySelectorAll('[role=menuitem]')].find((x) => x.textContent.includes('Open the sample')).click();
+    await __h.sleep(500); await __h.idle(); await __h.sleep(500);
+    document.querySelector('.workspace').scrollTop = 0;
+    const c = __editor.chordList()[1];
+    __editor.beginQuick(0, c.pieces[0]);`],
+  ['23-page-menu', `
+    __editor.endQuick();
+    const c = __editor.chordList()[1], canvas = document.querySelector('.sheet canvas'), r = canvas.getBoundingClientRect(), z = __editor.getState().zoom;
+    canvas.dispatchEvent(new PointerEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + (c.x + 2) * z, clientY: r.top + (c.y + 3) * z, button: 2, pointerType: 'mouse' }));`],
+  ['24-highlighter', `
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    __editor.select([]);
+    __editor.set({ tool: 'highlight' });
+    __editor.addInk(0, [[70, 176], [330, 176]], 'highlight');
+    __editor.addInk(0, [[350, 150], [372, 140], [390, 160], [410, 140], [430, 158]], 'pen');`],
+  ['25-perform', `__editor.set({ tool: 'select' }); await __h.press('Perform'); await __h.sleep(500);`],
+  ['26-perform-night', `document.querySelector('dialog.perform button[aria-label="Dark pages"], dialog.perform').click; [...document.querySelectorAll('dialog.perform button')].find((b) => /Two pages/.test(b.getAttribute('aria-label') || b.textContent)).click(); [...document.querySelectorAll('dialog.perform button')].find((b) => /Dark pages/.test(b.getAttribute('aria-label') || b.textContent)).click(); await __h.sleep(400);`],
+  ['27-shortcuts', `
+    [...document.querySelectorAll('dialog.perform button')].find((b) => /Dark pages/.test(b.getAttribute('aria-label') || b.textContent)).click();
+    await __h.press('Done'); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', bubbles: true }));`],
+  ['28-dark-editor', `await __h.closeDialog(); document.documentElement.dataset.theme = 'dark'; await __h.press('Chords');`],
+  ['29-dark-library', `await __h.press('Library'); await __h.press('Setlists');`],
+  ['30-dark-home', `await __h.closeDialog(); __editor.closeDoc(); await __h.sleep(1200);`],
+  ['31-light-home', `document.documentElement.dataset.theme = 'light';`],
 ];
 
 function runShots(win, { folder }) {
@@ -704,10 +844,25 @@ function runShots(win, { folder }) {
     // Screenshots run from the source tree, where the test pictures are.
     const sheetPng = (await fs.readFile(path.join(__dirname, '..', 'test', 'fixtures', 'old-hundredth.png'))).toString('base64');
     // A library with some believable songs, so lists are not empty.
+    await page(PAGE_HELPERS);
     await page(`
-      const lib = window.chartshift.library, blank = new Uint8Array([80, 75, 5, 6]);
-      for (const name of ['Amazing Grace', 'Be Thou My Vision', 'Come Thou Fount', 'Great Is Thy Faithfulness', 'How Great Thou Art', 'It Is Well With My Soul (key of C, capo 2, long title to check wrapping)']) await lib.write(name, blank);
-      await lib.saveSetlist('Sunday 12 October', ['Amazing Grace', 'How Great Thou Art', 'Come Thou Fount']);
+      window.confirm = () => true;
+      localStorage.setItem('chartshift.prefs', JSON.stringify({ theme: 'light', favourites: ['Come Thou Fount'] }));
+      const lib = window.chartshift.library;
+      const songs = [['Amazing Grace', 'G', 'John Newton'], ['Be Thou My Vision', 'D', 'Irish hymn'], ['Come Thou Fount', 'D', 'Robert Robinson'], ['Holy Holy Holy', 'E', 'Reginald Heber'], ['It Is Well With My Soul (key of C, capo 2, long title to check wrapping)', 'C', 'Horatio Spafford']];
+      const near = { G: ['C', 'D', 'Em'], D: ['G', 'A', 'Bm'], E: ['A', 'B', 'C#m'], C: ['F', 'G', 'Am'] };
+      for (const [name, key, artist] of songs) {
+        const [four, five, six] = near[key];
+        const verse = (n) => 'Verse ' + n + '\\n[' + key + ']Morning light is [' + four + ']on the hills a[' + key + ']gain\\n[' + six + ']Every shadow [' + four + ']starts to fade a[' + five + ']way\\n\\n';
+        __editor.startWriting({ meta: { title: name, artist, key, tempo: '80', time: '4/4', capo: '' }, text: verse(1) + verse(2) + verse(3), diagrams: null, columns: 1, drafts: [] }, {});
+        await __h.idle();
+        __editor.set({ savedAs: '', dirty: true, name });
+        await __h.press('Save'); await __h.sleep(200);
+        __h.type(document.querySelector('dialog[open] input'), name);
+        document.querySelector('dialog[open] form').requestSubmit();
+        await __h.idle();
+      }
+      await lib.saveSetlist('Sunday 12 October', ['Amazing Grace', 'Holy Holy Holy', 'Come Thou Fount'], [{ shift: 2, note: 'Start softly' }, null, { shift: 0, note: 'Repeat verse 3' }]);
       await lib.saveSetlist('Wednesday rehearsal', ['Be Thou My Vision']);`);
     for (const [width, height, zoom] of sizes) {
       const dir = path.join(folder, `${width}x${height}${zoom === 1 ? '' : `@${Math.round(zoom * 100)}`}`);

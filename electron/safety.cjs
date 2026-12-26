@@ -97,7 +97,27 @@ function parseSetlist(text) {
   try { data = JSON.parse(text); } catch { throw new Error('The setlist file is damaged.'); }
   if (!data || !Array.isArray(data.songs)) throw new Error('The setlist file is damaged.');
   if (data.songs.length > LIMITS.setlistSongs) throw new Error('The setlist has too many songs.');
-  return { songs: data.songs.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.slice(0, 120)) };
+  const songs = [], extras = [];
+  data.songs.forEach((s, i) => {
+    if (typeof s !== 'string' || !s.trim()) return;
+    songs.push(s.slice(0, 120));
+    extras.push(cleanExtra(Array.isArray(data.extras) ? data.extras[i] : null));
+  });
+  return extras.some((x) => x.shift || x.note) ? { songs, extras } : { songs };
+}
+
+// What a setlist says about one of its songs: half steps to play it up or
+// down, and a note. Kept beside the plain list of names, so a version of
+// ChartShift that does not know about them still reads the setlist.
+function cleanExtra(extra) {
+  const shift = Number.isInteger(extra?.shift) && Math.abs(extra.shift) <= 11 ? extra.shift : 0;
+  return { shift, note: typeof extra?.note === 'string' ? extra.note.slice(0, 200) : '' };
+}
+
+/** The text of a setlist file. */
+function formatSetlist(songs, extras) {
+  if (!Array.isArray(songs) || songs.length > LIMITS.setlistSongs) throw new Error('That setlist has too many songs.');
+  return JSON.stringify(parseSetlist(JSON.stringify({ songs: songs.map(String), extras: extras || [] })), null, 2);
 }
 
 // The church's hymnals, by their index: { books: [{ name, entries: [{ number,
@@ -229,6 +249,6 @@ ${css}
 module.exports = {
   APP_ORIGIN, DEV_ORIGIN, CONTENT_SECURITY_POLICY, LIMITS, SONG_EXT, SETLIST_EXT,
   isTrustedUrl, isInside, resolveAppPath, createSerialQueue,
-  safeName, parseSetlist, parseHymnals, planZipImport, decideWrite, copyName,
+  safeName, parseSetlist, formatSetlist, parseHymnals, planZipImport, decideWrite, copyName,
   checkPrintPages, buildPrintHtml,
 };

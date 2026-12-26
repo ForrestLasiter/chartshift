@@ -10,7 +10,7 @@ export async function openFile() {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.chartshift,.pdf,.png,.jpg,.jpeg,.cho,.chopro,.crd,.pro';
+    input.accept = '.chartshift,.pdf,.png,.jpg,.jpeg,.cho,.chopro,.crd,.pro,.txt';
     input.onchange = async () => {
       const file = input.files[0];
       if (!file) return resolve(null);
@@ -57,6 +57,11 @@ export function setDirty(dirty) {
   if (api) api.setDirty(dirty);
 }
 
+/** Perform mode: fill the screen and keep it awake. */
+export function present(on) {
+  if (api?.present) api.present(on);
+}
+
 export function setTitle(title) {
   document.title = title;
   if (api) api.setTitle(title);
@@ -75,7 +80,7 @@ function memoryLibrary() {
     info: async () => ({ dir: '(browser preview: songs are kept in memory only)', clouds: [] }),
     list: async () => ({
       songs: [...songs].map(([name, s]) => ({ name, modified: s.modified, size: s.data.length })).sort((a, b) => a.name.localeCompare(b.name)),
-      setlists: [...setlists].map(([name, list]) => ({ name, songs: list })).sort((a, b) => a.name.localeCompare(b.name)),
+      setlists: [...setlists].map(([name, list]) => ({ name, ...list })).sort((a, b) => a.name.localeCompare(b.name)),
     }),
     read: async (name) => ({ data: songs.get(name).data, version: songs.get(name).version }),
     exists: async (name) => songs.has(name),
@@ -95,10 +100,10 @@ function memoryLibrary() {
       if (songs.has(to)) throw new Error(`A song called “${to}” already exists.`);
       songs.set(to, songs.get(from));
       songs.delete(from);
-      for (const [name, list] of setlists) setlists.set(name, list.map((s) => (s === from ? to : s)));
+      for (const [name, list] of setlists) setlists.set(name, { ...list, songs: list.songs.map((s) => (s === from ? to : s)) });
       return to;
     },
-    saveSetlist: async (name, list) => { setlists.set(name, list.slice()); return name; },
+    saveSetlist: async (name, songs, extras) => { setlists.set(name, { songs: songs.slice(), ...(extras ? { extras } : null) }); return name; },
     removeSetlist: async (name) => { setlists.delete(name); },
     reveal: async () => {},
     exportAll: async () => null,

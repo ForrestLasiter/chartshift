@@ -4,14 +4,17 @@ import { isChord } from './lib/chords.js';
 import { library } from './lib/platform.js';
 import { PAPERS, defaultChoice, describeSheet, nearestPaper, pageSizes, placeOnSheet, planPrint } from './lib/printPlan.js';
 import { Icon } from './icons.jsx';
-import { IconButton, TabPanel, Tabs } from './ui.jsx';
+import { IconButton, Menu, TabPanel, Tabs } from './ui.jsx';
+import { SORTS, gatherInfo, searchSongs, sortSongs } from './lib/songInfo.js';
+import { getPref, setPref } from './lib/prefs.js';
+import { keyName, parseKey } from './lib/chords.js';
 import { KeySelect, TIMES } from './WriteTab.jsx';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // A native modal <dialog>: the browser traps Tab inside it, closes it on
 // Escape, and returns focus to whatever opened it.
-export function Modal({ title, onClose, children, footer, wide, preview }) {
+export function Modal({ title, onClose, children, footer, wide, preview, tall }) {
   const ref = useRef(null);
   const titleId = useId();
   useEffect(() => {
@@ -28,7 +31,7 @@ export function Modal({ title, onClose, children, footer, wide, preview }) {
     };
   }, []);
   return (
-    <dialog ref={ref} className={`modal${wide ? ' wide' : ''}${preview ? ' preview' : ''}`} aria-labelledby={titleId}
+    <dialog ref={ref} className={`modal${wide ? ' wide' : ''}${preview ? ' preview' : ''}${tall ? ' tall' : ''}`} aria-labelledby={titleId}
       onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <header className="modal-head">
         <h2 id={titleId}>{title}</h2>
@@ -176,8 +179,57 @@ function describeMerge(result, verb) {
 
 const LIBRARY_TABS = [{ id: 'songs', label: 'Songs' }, { id: 'setlists', label: 'Setlists' }, { id: 'folder', label: 'Folder and sync' }];
 
-export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, notify }) {
+// "A (+2)": the key a song would be played in, moved by some half steps.
+function shiftLabel(shift, key) {
+  const from = parseKey(key);
+  const name = from ? keyName({ index: (from.index + shift + 24) % 12, minor: from.minor }) : '';
+  if (!shift) return name ? `${name} (as saved)` : 'As saved';
+  return `${name ? `${name} ` : ''}(${shift > 0 ? '+' : '−'}${Math.abs(shift)})`;
+}
+const SHIFTS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6];
+
+// A setlist's songs in playing order. Rows are dragged by their handle, or
+// moved with the arrow buttons.
+function SetlistSongs({ setlist, known, infos, onChange }) {
+  const [drag, setDrag] = useState(null); // { from, over }
+  const rows = setlist.songs.map((name, i) => ({ name, shift: 0, note: '', ...setlist.extras?.[i] }));
+  const save = (next) => onChange(next.map((r) => r.name), next.map(({ shift, note }) => ({ shift, note })));
+  const move = (from, to) => { const next = rows.slice(); next.splice(to, 0, ...next.splice(from, 1)); save(next); };
+  const patch = (i, change) => save(rows.map((r, j) => (j === i ? { ...r, ...change } : r)));
+  const drop = () => { if (drag && drag.over != null && drag.over !== drag.from) move(drag.from, drag.over); setDrag(null); };
+  return (
+    <ol className="list setlist-songs">
+      {rows.map((row, i) => (
+        <li key={`${row.name}-${i}`} className={drag?.over === i && drag.from !== i ? (drag.from < i ? 'drop-after' : 'drop-before') : undefined}
+          onDragOver={(e) => { if (!drag) return; e.preventDefault(); if (drag.over !== i) setDrag({ ...drag, over: i }); }}
+          onDrop={(e) => { e.preventDefault(); drop(); }}>
+          <span className="grip" draggable title="Drag to change the order" aria-hidden="true"
+            onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-chartshift-row', String(i)); e.dataTransfer.setDragImage(e.target.closest('li'), 12, 12); setDrag({ from: i, over: null }); }}
+            onDragEnd={() => setDrag(null)}><Icon name="grip" /></span>
+          <span className="name">{i + 1}. {row.name}{!known.has(row.name) && <em className="error"> (missing from the library)</em>}</span>
+          <select value={row.shift} aria-label={`Key to play ${row.name} in`} title="The key to play it in, in this setlist only" onChange={(e) => patch(i, { shift: Number(e.target.value) })}>
+            {(SHIFTS.includes(row.shift) ? SHIFTS : [...SHIFTS, row.shift]).map((n) => <option key={n} value={n}>{shiftLabel(n, infos.get(row.name)?.key)}</option>)}
+          </select>
+          <input key={row.note} type="text" className="note-field" defaultValue={row.note} maxLength={200} placeholder="Note" aria-label={`Note for ${row.name}, shown in Perform mode`}
+            onBlur={(e) => { if (e.target.value !== row.note) patch(i, { note: e.target.value }); }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
+          <span className="cluster">
+            <IconButton icon="arrowUp" label={`Move ${row.name} earlier`} disabled={i === 0} onClick={() => move(i, i - 1)} />
+            <IconButton icon="arrowDown" label={`Move ${row.name} later`} disabled={i === rows.length - 1} onClick={() => move(i, i + 1)} />
+            <IconButton icon="close" label={`Remove ${row.name} from the setlist`} onClick={() => save(rows.filter((_, j) => j !== i))} />
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, onPerform, notify }) {
   const [tab, setTab] = useState('songs');
+  const [infos, setInfos] = useState(() => new Map());
+  const [sort, setSort] = useState(() => getPref('librarySort', 'name'));
+  const [starred, setStarred] = useState(() => new Set(getPref('favourites', [])));
+  const [onlyStarred, setOnlyStarred] = useState(false);
+  const star = (names) => { setStarred(names); setPref('favourites', [...names]); };
   const [data, setData] = useState({ songs: [], setlists: [] });
   const [info, setInfo] = useState({ dir: '', clouds: [] });
   const [search, setSearch] = useState('');
@@ -191,13 +243,16 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
     setInfo(await library.info());
   };
   useEffect(() => { refresh(); }, []);
+  // Keys, writers and words are read in the background and remembered.
+  const listing = data.songs.map((s) => `${s.name}|${s.modified}`).join('\n');
+  useEffect(() => (data.songs.length ? gatherInfo(data.songs, library, setInfos) : undefined), [listing]); // eslint-disable-line react-hooks/exhaustive-deps
   const say = (text) => { setMessage(text); notify(text); };
   const guard = (task) => async (...args) => {
     try { await task(...args); } catch (error) { say(error.message); }
     await refresh();
   };
 
-  const songs = data.songs.filter((s) => s.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const rows = sortSongs(searchSongs(data.songs, infos, search), SORTS[sort] ? sort : 'name', starred).filter((r) => !onlyStarred || starred.has(r.song.name));
   const setlist = data.setlists.find((s) => s.name === current) || data.setlists[0];
   const known = new Set(data.songs.map((s) => s.name));
 
@@ -208,9 +263,10 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
   });
   const rename = guard(async (from, to) => {
     setRenaming(null);
-    if (to && to !== from) { const renamed = await library.rename(from, to); onRenamed?.(from, renamed); say(`Renamed to “${renamed}”.`); }
+    if (to && to !== from) { const renamed = await library.rename(from, to); if (starred.has(from)) star(new Set([...starred].map((n) => (n === from ? renamed : n)))); onRenamed?.(from, renamed); say(`Renamed to “${renamed}”.`); }
   });
-  const saveSetlist = guard(async (name, list) => { await library.saveSetlist(name, list); });
+  const saveSetlist = guard(async (name, list, extras) => { await library.saveSetlist(name, list, extras); });
+  const addTo = (s, name) => { saveSetlist(s.name, [...s.songs, name], [...s.songs.map((_, i) => s.extras?.[i] || null), null]); say(`Added “${name}” to ${s.name}.`); };
   const createSetlist = guard(async (e) => {
     e.preventDefault();
     const name = newSetlist.trim();
@@ -226,12 +282,6 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
     await library.removeSetlist(name);
     setCurrent('');
   });
-  const moveInSetlist = (index, direction) => {
-    const list = setlist.songs.slice();
-    const target = index + direction;
-    [list[index], list[target]] = [list[target], list[index]];
-    saveSetlist(setlist.name, list);
-  };
   const exportAll = guard(async () => {
     const result = await library.exportAll();
     if (result) say(`Exported ${plural(result.count, 'file')} to ${result.path}.`);
@@ -253,20 +303,28 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
   });
 
   return (
-    <Modal title="Song library" onClose={onClose} wide>
+    <Modal title="Song library" onClose={onClose} wide tall>
       <div className="modal-body">
         <Tabs label="Library" tabs={LIBRARY_TABS} value={tab} onChange={setTab} prefix="library" />
 
         {tab === 'songs' && (
           <TabPanel prefix="library" id="songs" className="stack">
-            <label className="search">
-              <span className="sr-only">Search songs</span>
-              <Icon name="search" />
-              <input type="search" value={search} placeholder="Search songs" onChange={(e) => setSearch(e.target.value)} />
-            </label>
-            {songs.length ? (
-              <ul className="list">
-                {songs.map((song) => (
+            <div className="row">
+              <label className="search grow">
+                <span className="sr-only">Search songs</span>
+                <Icon name="search" />
+                <input type="search" value={search} placeholder="Search by title, writer or a line of the words" onChange={(e) => setSearch(e.target.value)} />
+              </label>
+              <button type="button" className="btn outline" aria-pressed={onlyStarred} onClick={() => setOnlyStarred(!onlyStarred)}><Icon name="star" />Favourites</button>
+              <label className="inline">Sort by
+                <select value={sort} onChange={(e) => { setSort(e.target.value); setPref('librarySort', e.target.value); }}>
+                  {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </label>
+            </div>
+            {rows.length ? (
+              <ul className="list songs">
+                {rows.map(({ song, info, found }) => (
                   <li key={song.name}>
                     {renaming === song.name ? (
                       <form className="row grow" onSubmit={(e) => { e.preventDefault(); rename(song.name, e.target.elements.name.value.trim()); }}>
@@ -276,24 +334,28 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                       </form>
                     ) : (
                       <>
-                        <span className="name">{song.name}<span className="when">{new Date(song.modified).toLocaleDateString()}</span></span>
-                        {data.setlists.length > 0 && (
-                          <select value="" aria-label={`Add ${song.name} to a setlist`}
-                            onChange={(e) => { const s = data.setlists.find((x) => x.name === e.target.value); if (s) { saveSetlist(s.name, [...s.songs, song.name]); say(`Added “${song.name}” to ${s.name}.`); } }}>
-                            <option value="">Add to setlist…</option>
-                            {data.setlists.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
-                          </select>
-                        )}
-                        <IconButton icon="edit" label={`Rename ${song.name}`} onClick={() => setRenaming(song.name)} />
-                        <IconButton icon="trash" label={`Delete ${song.name}`} className="danger" onClick={() => removeSong(song.name)} />
-                        <button type="button" className="btn primary" onClick={() => onOpenSong(song.name)} aria-label={`Open ${song.name}`}>Open</button>
+                        <IconButton icon="star" label={`Favourite: ${song.name}`} className="star" aria-pressed={starred.has(song.name)}
+                          onClick={() => { const next = new Set(starred); if (!next.delete(song.name)) next.add(song.name); star(next); }} />
+                        <button type="button" className="song-row" onClick={() => onOpenSong(song.name)} aria-label={`Open ${song.name}`}>
+                          <span className="name">{song.name}</span>
+                          <span className="when">{[info?.artist, info?.pages > 1 && plural(info.pages, 'page'), new Date(song.modified).toLocaleDateString()].filter(Boolean).join(' · ')}</span>
+                          {found && <span className="when found">{found}</span>}
+                        </button>
+                        {info?.key && <span className="key-tag" title={`Key of ${info.key}`}><span className="sr-only">Key of </span>{info.key}</span>}
+                        <Menu label={`More for ${song.name}`} items={[
+                          { label: 'Open', icon: 'folder', onSelect: () => onOpenSong(song.name) },
+                          { label: 'Perform', icon: 'play', onSelect: () => onPerform({ name: '', songs: [song.name] }) },
+                          ...data.setlists.map((s) => ({ label: `Add to “${s.name}”`, icon: 'plus', onSelect: () => addTo(s, song.name) })),
+                          { label: 'Rename', icon: 'edit', onSelect: () => setRenaming(song.name) },
+                          { label: 'Move to the Recycle Bin', icon: 'trash', danger: true, onSelect: () => removeSong(song.name) },
+                        ]} />
                       </>
                     )}
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="empty">{data.songs.length ? 'No songs match that search.' : 'No songs saved yet. Open a PDF, then use Save to add it here.'}</p>
+              <p className="empty">{!data.songs.length ? 'No songs saved yet. Open a PDF, then use Save to add it here.' : onlyStarred && !search ? 'No favourites yet. Click the star beside a song.' : 'No songs match that search.'}</p>
             )}
           </TabPanel>
         )}
@@ -313,20 +375,11 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                     {data.setlists.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.songs.length})</option>)}
                   </select>
                 </label>
-                {setlist.songs.length ? (
-                  <ol className="list">
-                    {setlist.songs.map((name, i) => (
-                      <li key={`${name}-${i}`}>
-                        <span className="name">{i + 1}. {name}{!known.has(name) && <em className="error"> (missing from the library)</em>}</span>
-                        <IconButton icon="arrowUp" label={`Move ${name} earlier`} disabled={i === 0} onClick={() => moveInSetlist(i, -1)} />
-                        <IconButton icon="arrowDown" label={`Move ${name} later`} disabled={i === setlist.songs.length - 1} onClick={() => moveInSetlist(i, 1)} />
-                        <IconButton icon="close" label={`Remove ${name} from the setlist`} onClick={() => saveSetlist(setlist.name, setlist.songs.filter((_, j) => j !== i))} />
-                      </li>
-                    ))}
-                  </ol>
-                ) : <p className="empty">This setlist is empty. Add songs below, in the order you will play them.</p>}
+                {setlist.songs.length
+                  ? <SetlistSongs setlist={setlist} known={known} infos={infos} onChange={(names, extras) => saveSetlist(setlist.name, names, extras)} />
+                  : <p className="empty">This setlist is empty. Add songs below, in the order you will play them.</p>}
                 <label className="field">Add a song
-                  <select value="" onChange={(e) => e.target.value && saveSetlist(setlist.name, [...setlist.songs, e.target.value])}>
+                  <select value="" onChange={(e) => e.target.value && addTo(setlist, e.target.value)}>
                     <option value="">Choose a song…</option>
                     {data.songs.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
                   </select>
@@ -335,7 +388,8 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                   <button type="button" className="btn danger" onClick={() => removeSetlist(setlist.name)}>Delete setlist</button>
                   <span className="grow" />
                   <button type="button" className="btn outline" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPrint(setlist)}><Icon name="print" />Print setlist</button>
-                  <button type="button" className="btn primary" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPdf(setlist)}><Icon name="pdf" />Save as one PDF</button>
+                  <button type="button" className="btn outline" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPdf(setlist)}><Icon name="pdf" />Save as one PDF</button>
+                  <button type="button" className="btn primary" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onPerform(setlist)}><Icon name="play" />Perform</button>
                 </div>
               </>
             ) : <p className="empty">No setlists yet. Create one above, then add songs to it.</p>}
@@ -569,6 +623,23 @@ export function NewSongDialog({ onCreate, onClose }) {
           <button type="submit" className="btn primary">Start writing</button>
         </footer>
       </form>
+    </Modal>
+  );
+}
+
+// Something else is about to take the place of a song with unsaved changes.
+export function UnsavedDialog({ name, onAnswer }) {
+  return (
+    <Modal title={`Save “${name}” first?`} onClose={() => onAnswer('cancel')}
+      footer={(
+        <>
+          <button type="button" className="btn danger" onClick={() => onAnswer('discard')}>Don’t save</button>
+          <span className="grow" />
+          <button type="button" className="btn outline" onClick={() => onAnswer('cancel')}>Cancel</button>
+          <button type="button" className="btn primary" onClick={() => onAnswer('save')}><Icon name="save" />Save</button>
+        </>
+      )}>
+      <div className="modal-body"><p>It has changes that are not saved. If you don’t save them, they are lost.</p></div>
     </Modal>
   );
 }

@@ -9,7 +9,7 @@ function scalePiece(p, f, fromX, fromY, toX, toY, remeasure) {
   if (p.kind === 'text') {
     next.size = Math.max(4, Math.round(p.size * f * 10) / 10);
     Object.assign(next, remeasure(next));
-  }
+  } else if (p.kind === 'ink') next.width = p.width * f;
   return next;
 }
 

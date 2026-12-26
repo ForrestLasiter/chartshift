@@ -1,5 +1,6 @@
 import { fontCss, LINE_HEIGHT } from './text.js';
 import { drawDiagram } from './diagrams.js';
+import { drawInk, drawStroke } from './ink.js';
 
 // Keep in step with the tokens in styles.css (--accent, --verse, --chorus…).
 const SELECT_FILL = 'rgba(36, 86, 214, 0.16)';
@@ -27,7 +28,7 @@ export function liveRect(piece, transient, selected, pageIndex) {
       y: oy + (piece.y - oy) * f,
       w: piece.w * f,
       h: piece.h * f,
-      ...(piece.kind === 'text' ? { size: piece.size * f } : null),
+      ...(piece.kind === 'text' ? { size: piece.size * f } : piece.kind === 'ink' ? { width: piece.width * f } : null),
     };
   }
   return piece;
@@ -46,6 +47,7 @@ export function boundsOf(rects) {
 
 function drawPiece(ctx, p, atlases) {
   if (p.kind === 'diagram') return drawDiagram(ctx, p);
+  if (p.kind === 'ink') return drawInk(ctx, p);
   if (p.kind === 'text') {
     ctx.font = fontCss(p);
     ctx.fillStyle = p.color;
@@ -100,6 +102,9 @@ export function drawPage(ctx, page, atlases, view) {
       live.push(r);
     }
   }
+  // The stroke being drawn right now.
+  const stroke = transient?.stroke;
+  if (stroke && stroke.page === pageIndex) drawStroke(ctx, stroke.points, stroke.style);
   if (!decorate) return;
 
   // Section outlines with a name tag (editor only; never exported or printed).

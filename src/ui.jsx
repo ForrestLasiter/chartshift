@@ -1,5 +1,5 @@
 // Small shared controls: icon buttons, a segmented choice, tabs and a menu.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icons.jsx';
 
 /** A square button showing only an icon; `label` is its accessible name and tooltip. */
@@ -11,8 +11,28 @@ export function IconButton({ icon, label, hint, className = '', ...rest }) {
   );
 }
 
+/** True while a media query matches. */
+export function useMedia(query) {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const list = matchMedia(query), tell = () => setOn(list.matches);
+    tell();
+    list.addEventListener('change', tell);
+    return () => list.removeEventListener('change', tell);
+  }, [query]);
+  return on;
+}
+
 /** One-of-several choice. Options: [{ id, label, icon?, help? }]. */
-export function Segmented({ label, options, value, onChange }) {
+export function Segmented({ label, options, value, onChange, compact }) {
+  // Where room is short, a drop-down says the same thing.
+  if (compact) {
+    return (
+      <select className="seg-select" aria-label={label} title={`${label}: ${options.find((o) => o.id === value)?.help || ''}`} value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+    );
+  }
   return (
     <div className="seg-group">
       <span className="seg-caption" aria-hidden="true">{label}</span>
@@ -69,6 +89,7 @@ export function TabPanel({ prefix, id, children, className = '' }) {
  */
 export function Menu({ label, icon = 'more', text, items, className = '' }) {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
   const root = useRef(null);
   const trigger = useRef(null);
 
@@ -96,12 +117,12 @@ export function Menu({ label, icon = 'more', text, items, className = '' }) {
   return (
     <div className={`menu ${className}`} ref={root} onKeyDown={onKeyDown}>
       <button ref={trigger} type="button" className={`btn ${text ? '' : 'icon-only'}`} aria-haspopup="menu" aria-expanded={open}
-        aria-label={text ? undefined : label} title={text ? undefined : label} onClick={() => setOpen(!open)}>
+        aria-label={text ? undefined : label} title={text ? undefined : label} onClick={() => { const r = trigger.current.getBoundingClientRect(); setUp(r.bottom + items.length * 30 + 16 > window.innerHeight * 0.92 && r.top > items.length * 30 + 16); setOpen(!open); }}>
         <Icon name={icon} />
         {text && <span>{text}</span>}
       </button>
       {open && (
-        <div className="menu-list" role="menu" aria-label={label}>
+        <div className={`menu-list${up ? ' up' : ''}`} role="menu" aria-label={label}>
           {items.map((item) => (
             <button key={item.label} type="button" role="menuitem" tabIndex={-1} disabled={item.disabled}
               className={item.danger ? 'danger' : undefined}
@@ -113,6 +134,55 @@ export function Menu({ label, icon = 'more', text, items, className = '' }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A menu at a point on the screen (right-click, or the Menu key). items as for
+ * Menu, plus { separator: true }. Kept inside the window.
+ */
+export function ContextMenu({ x, y, label, items, onClose }) {
+  const root = useRef(null);
+  const opener = useRef(document.activeElement);
+  const [spot, setSpot] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const { width, height } = root.current.getBoundingClientRect();
+    setSpot({ left: Math.max(4, Math.min(x, innerWidth - width - 4)), top: Math.max(4, Math.min(y, innerHeight - height - 4)) });
+    root.current.querySelector('[role=menuitem]:not(:disabled)')?.focus();
+  }, [x, y]);
+  useEffect(() => {
+    const outside = (e) => { if (!root.current?.contains(e.target)) onClose(); };
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('blur', onClose);
+    window.addEventListener('resize', onClose);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('blur', onClose);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [onClose]);
+  const onKeyDown = (e) => {
+    e.stopPropagation();
+    const list = [...root.current.querySelectorAll('[role=menuitem]:not(:disabled)')];
+    const i = list.indexOf(document.activeElement);
+    const go = (n) => { e.preventDefault(); list[(n + list.length) % list.length]?.focus(); };
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); onClose(); opener.current?.focus?.({ preventScroll: true }); }
+    else if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(list.length - 1);
+  };
+  return (
+    <div className="menu-list context" role="menu" aria-label={label} ref={root} style={spot} onKeyDown={onKeyDown} onContextMenu={(e) => e.preventDefault()}>
+      {items.map((item, i) => (item.separator ? <div key={`s${i}`} role="separator" className="menu-separator" /> : (
+        <button key={item.label} type="button" role="menuitem" tabIndex={-1} disabled={item.disabled} className={item.danger ? 'danger' : undefined}
+          onClick={() => { opener.current?.focus?.({ preventScroll: true }); onClose(); item.onSelect(); }}>
+          {item.icon ? <Icon name={item.icon} /> : <span className="icon" />}
+          <span className="menu-label">{item.label}</span>
+          {item.shortcut && <kbd>{item.shortcut}</kbd>}
+        </button>
+      )))}
     </div>
   );
 }

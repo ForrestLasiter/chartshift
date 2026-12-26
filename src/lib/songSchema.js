@@ -23,6 +23,7 @@ export const LIMITS = {
   pieces: 300000,
   sections: 500,
   textLength: 20000,
+  inkPoints: 8000,           // numbers in one drawn mark (x and y each count)
   songText: 200000,       // the typed words of a written song
   drafts: 30,
 };
@@ -79,6 +80,10 @@ function cleanPiece(p, atlasCount, where) {
   } else if (p.kind === 'diagram') {
     if (typeof p.chord !== 'string' || !(p.instrument === 'guitar' || p.instrument === 'ukulele')) fail(`${where} is not a valid chord diagram.`);
     Object.assign(out, { chord: p.chord.slice(0, 24), instrument: p.instrument });
+  } else if (p.kind === 'ink') {
+    if (!Array.isArray(p.points) || p.points.length < 2 || p.points.length > LIMITS.inkPoints || p.points.length % 2 || !p.points.every((v) => num(v, -0.01, 1.01))) fail(`${where} is not a valid drawn mark.`);
+    if (!num(p.width, 0.1, 1000)) fail(`${where} has an impossible line width.`);
+    Object.assign(out, { points: p.points.slice(), color: typeof p.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(p.color) ? p.color : '#000000', width: p.width, marker: p.marker === true });
   } else {
     fail(`${where} is of an unknown kind.`);
   }

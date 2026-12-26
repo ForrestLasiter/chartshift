@@ -1,0 +1,95 @@
+// Quick edits, drawn marks, Perform mode's arithmetic, library search, and
+// what setlists remember about their songs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { followers } from '../src/editor/quick.js';
+import { INK_STYLES, inkPiece, simplify } from '../src/lib/ink.js';
+import { validateSong } from '../src/lib/songSchema.js';
+import { beatsPerBar, clampTempo, flatten, tempoFromTaps, trimmed } from '../src/lib/perform.js';
+import { describeSong, searchSongs, sortSongs } from '../src/lib/songInfo.js';
+import { getPref } from '../src/lib/prefs.js';
+
+const { parseSetlist, formatSetlist } = createRequire(import.meta.url)('../electron/safety.cjs');
+const clip = (id, x, y, more = {}) => ({ id, kind: 'clip', x, y, w: 30, h: 10, ...more });
+
+test('a longer word pushes along the rest of its line and the chords above it, and nothing else', () => {
+  const box = { x: 100, y: 100, w: 30, h: 10 };
+  const pieces = [
+    clip(1, 60, 100), clip(2, 100, 100), clip(3, 135, 100), clip(4, 170, 101), // the line; 2 is the word itself
+    clip(5, 400, 100), // another column
+    clip(6, 60, 84, { chord: true }), clip(7, 140, 84, { chord: true }), // chords before and after
+    clip(8, 140, 84), // not a chord
+    clip(9, 140, 130), clip(10, 140, 130, { chord: true }), // the line below
+  ];
+  assert.deepEqual([...followers(pieces, box, 12, new Set([2]))].sort((a, b) => a - b), [3, 4, 7]);
+  assert.equal(followers(pieces.slice(0, 2), box, 12, new Set([2])).size, 0);
+});
+
+test('a drawn stroke becomes a small piece that survives saving', () => {
+  const stroke = Array.from({ length: 500 }, (_, i) => [100 + i * 0.4, 200]);
+  assert.equal(simplify(stroke, 0.25).length, 2, 'a straight line needs two points');
+  const ink = { id: 1, ...inkPiece(stroke, INK_STYLES.highlight) };
+  assert.ok(ink.w > 199 && Math.abs(ink.h - 14) < 1e-9);
+  const song = (piece) => ({ format: 'chartshift-song', version: 1, name: 'x', atlasCount: 0, ids: { piece: 5, group: 5, page: 2 }, pages: [{ id: 1, w: 612, h: 792, sections: [], pieces: [piece] }] });
+  let saved;
+  try { saved = validateSong(song(ink)); } catch (e) { assert.fail(e.message); }
+  const back = saved.pages[0].pieces[0];
+  assert.deepEqual([back.kind, back.points, back.color, back.width, back.marker], ['ink', ink.points, ink.color, 14, true]);
+  for (const bad of [{ points: [0.1] }, { points: [5, 5] }, { points: 'x' }]) assert.throws(() => validateSong(song({ ...ink, ...bad })));
+});
+
+test('Perform mode: pages in order, beats, taps and trimming', () => {
+  assert.deepEqual(flatten([2, 1]), [{ song: 0, page: 0 }, { song: 0, page: 1 }, { song: 1, page: 0 }]);
+  assert.deepEqual(['4/4', '3/4', '6/8', '12/8', '', 'junk'].map(beatsPerBar), [4, 3, 2, 4, 4, 4]);
+  assert.equal(tempoFromTaps([0, 500]), null);
+  assert.equal(tempoFromTaps([0, 500, 1000, 1500]), 120);
+  assert.equal(tempoFromTaps([0, 100, 200, 9000, 9750, 10500]), 80, 'a pause starts over');
+  assert.deepEqual([clampTempo(5), clampTempo(999), clampTempo('x')], [30, 300, 90]);
+  assert.deepEqual(trimmed({ w: 612, h: 792 }, { x: 72, y: 5, w: 400, h: 600 }), { x: 58, y: 0, w: 428, h: 619 });
+  assert.deepEqual(trimmed({ w: 612, h: 792 }, null), { x: 0, y: 0, w: 612, h: 792 });
+});
+
+test('songs are found by title, writer and words, and sorted with favourites first', () => {
+  const song = (name, modified) => ({ name, modified, size: 1 });
+  const songs = [song('Song 10', 3), song('Song 2', 1), song('Grâce', 2)];
+  const infos = new Map([
+    ['Song 10', { key: 'G', artist: 'A. Writer', words: 'And I will always sing of Thee, O Lord' }],
+    ['Song 2', { key: 'C', artist: '', words: '' }],
+  ]);
+  const found = (q) => searchSongs(songs, infos, q).map((r) => r.song.name);
+  assert.deepEqual(found('grace'), ['Grâce']);
+  assert.deepEqual(found('writer'), ['Song 10']);
+  assert.deepEqual(found('SING OF THEE O'), ['Song 10']);
+  assert.match(searchSongs(songs, infos, 'sing of thee')[0].found, /sing of Thee/);
+  assert.deepEqual(found('nothing here'), []);
+  const names = (by, stars) => sortSongs(searchSongs(songs, infos, ''), by, new Set(stars)).map((r) => r.song.name);
+  assert.deepEqual(names('name', []), ['Grâce', 'Song 2', 'Song 10']);
+  assert.deepEqual(names('recent', []), ['Song 10', 'Grâce', 'Song 2']);
+  assert.deepEqual(names('key', ['Song 10']), ['Song 10', 'Song 2', 'Grâce']);
+});
+
+test('a song tells its key and words', () => {
+  const write = { meta: { title: 'T', key: '', artist: 'Me', tempo: '90' }, text: '[G]Hello [C]there [D]my [G]friend' };
+  const info = describeSong({ pages: [{ pieces: [] }], write });
+  assert.deepEqual([info.key, info.artist, info.words, info.typed], ['G', 'Me', 'Hello there my friend', true]);
+  const page = { pieces: [
+    { kind: 'clip', x: 50, y: 20, w: 9, h: 9, t: 'light', tok: 2 }, { kind: 'clip', x: 60, y: 20, w: 9, h: 9, t: 'light', tok: 2 },
+    { kind: 'clip', x: 10, y: 20, w: 9, h: 9, t: 'Morning', tok: 1 }, { kind: 'clip', x: 10, y: 5, w: 9, h: 9, t: 'G', tok: 3, chord: true },
+  ] };
+  assert.equal(describeSong({ pages: [page], write: null }).words, 'Morning light');
+});
+
+test('setlists keep a key and a note for each song, and stay readable as plain lists', () => {
+  const text = formatSetlist(['A', 'B'], [{ shift: 2, note: 'softly' }, null]);
+  assert.deepEqual(JSON.parse(text).songs, ['A', 'B'], 'older versions read this');
+  assert.deepEqual(parseSetlist(text).extras, [{ shift: 2, note: 'softly' }, { shift: 0, note: '' }]);
+  assert.deepEqual(parseSetlist(formatSetlist(['A'])), { songs: ['A'] });
+  assert.deepEqual(parseSetlist(JSON.stringify({ songs: ['', 'B'], extras: [{ shift: 1 }, { shift: 3 }] })).extras, [{ shift: 3, note: '' }], 'extras stay with their song');
+  assert.deepEqual(parseSetlist(JSON.stringify({ songs: ['A', 'B'], extras: [{ shift: 99, note: 5 }, { shift: -1 }] })).extras[0], { shift: 0, note: '' });
+  assert.throws(() => formatSetlist('nope'), /too many/);
+});
+
+test('a choice that was never saved, or is damaged, falls back', () => {
+  assert.equal(getPref('theme', 'system'), 'system');
+});

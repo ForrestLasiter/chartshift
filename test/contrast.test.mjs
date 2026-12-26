@@ -47,3 +47,20 @@ test('colours drawn on the page match the tokens and show on white paper', () =>
   for (const name of ['verse', 'chorus', 'bridge', 'other', 'accent']) assert.ok(render.includes(token(name)), `render.js uses --${name}`);
   for (const name of ['verse', 'chorus', 'bridge', 'other', 'accent']) assert.ok(ratio(token(name), WHITE) >= 3);
 });
+
+test('the dark colours keep the same contrast', () => {
+  const block = css.slice(css.indexOf(':root[data-theme="dark"]'));
+  const dark = (name) => block.slice(0, block.indexOf('}')).match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))?.[1] || assert.fail(`dark --${name}`);
+  const check = (pairs, least) => { for (const [fg, bg] of pairs) assert.ok(ratio(dark(fg), dark(bg)) >= least, `dark ${fg} on ${bg}: ${ratio(dark(fg), dark(bg)).toFixed(2)}`); };
+  const grounds = ['surface', 'surface-2', 'surface-3', 'desk', 'accent-soft'];
+  check(['text', 'text-2', 'accent-text'].flatMap((fg) => grounds.map((bg) => [fg, bg])), 4.5);
+  check([['danger', 'surface'], ['danger', 'danger-soft'], ['danger', 'surface-2'], ['star', 'surface'], ['text', 'accent-soft-2']], 4.5);
+  check(['control-line', 'verse', 'chorus', 'bridge', 'other'].flatMap((fg) => [[fg, 'surface'], [fg, 'surface-2']]), 3);
+  check([['accent', 'surface'], ['accent', 'desk'], ['accent-text', 'surface']], 3);
+  for (const name of ['accent', 'accent-hover', 'accent-press']) assert.ok(ratio(WHITE, dark(name)) >= 4.5, `white on dark ${name}: ${ratio(WHITE, dark(name)).toFixed(2)}`);
+});
+
+test('accent-coloured words and stars are readable in light colours', () => {
+  for (const bg of ['surface', 'surface-2', 'surface-3', 'accent-soft']) assert.ok(ratio(token('accent-text'), token(bg)) >= 4.5, `accent-text on ${bg}`);
+  assert.ok(ratio(token('star'), token('surface')) >= 4.5);
+});

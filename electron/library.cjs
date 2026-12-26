@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
 const JSZip = require('jszip');
-const { LIMITS, SONG_EXT: SONG, SETLIST_EXT: SETLIST, safeName, parseSetlist, parseHymnals, planZipImport, createSerialQueue } = require('./safety.cjs');
+const { LIMITS, SONG_EXT: SONG, SETLIST_EXT: SETLIST, safeName, parseSetlist, formatSetlist, parseHymnals, planZipImport, createSerialQueue } = require('./safety.cjs');
 const store = require('./songStore.cjs');
 
 const { versionOf, writeAtomic, isLibraryFile } = store;
@@ -139,13 +139,12 @@ function register(getWindow, handle) {
     for (const setlist of setlists) {
       if (!setlist.songs.includes(from)) continue;
       const songs = setlist.songs.map((s) => (s === from ? safeName(to) : s));
-      await writeAtomic(setlistPath(setlist.name), Buffer.from(JSON.stringify({ songs }, null, 2)));
+      await writeAtomic(setlistPath(setlist.name), Buffer.from(formatSetlist(songs, setlist.extras)));
     }
     return safeName(to);
   });
-  handle('library:saveSetlist', async (_e, name, songs) => {
-    if (!Array.isArray(songs) || songs.length > LIMITS.setlistSongs) throw new Error('That setlist has too many songs.');
-    await writeAtomic(setlistPath(name), Buffer.from(JSON.stringify({ songs: songs.map((s) => String(s).slice(0, 120)) }, null, 2)));
+  handle('library:saveSetlist', async (_e, name, songs, extras) => {
+    await writeAtomic(setlistPath(name), Buffer.from(formatSetlist(songs, extras)));
     return safeName(name);
   });
   handle('library:removeSetlist', (_e, name) => shell.trashItem(setlistPath(name)));

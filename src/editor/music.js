@@ -87,6 +87,9 @@ export function installMusic(ed) {
     return { ...piece, ...measureText(piece) };
   };
 
+  ed.retypeChord = retype;
+  ed.inkColorOf = (p) => inkColor(ed.atlases[p.atlas], p);
+
   /** Selects every chord in the song (on every page), e.g. to make them all bold. */
   ed.selectChords = () => {
     const list = ed.chordList();

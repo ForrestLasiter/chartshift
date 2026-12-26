@@ -5,8 +5,15 @@ import { Inspector } from './Inspector.jsx';
 import { SheetMusicDialog } from './SheetMusicDialog.jsx';
 import { UpdateDialog } from './UpdateDialog.jsx';
 import { Icon, Logo } from './icons.jsx';
-import { IconButton, Menu, Segmented } from './ui.jsx';
-import { ChordReviewDialog, ConflictDialog, LibraryDialog, NameDialog, NewSongDialog, PrintPreviewDialog } from './dialogs.jsx';
+import { ContextMenu, IconButton, Menu, Segmented, useMedia } from './ui.jsx';
+import { ChordReviewDialog, ConflictDialog, LibraryDialog, NameDialog, NewSongDialog, PrintPreviewDialog, UnsavedDialog } from './dialogs.jsx';
+import { HomeView } from './HomeView.jsx';
+import { PerformView } from './PerformView.jsx';
+import { ShortcutsDialog } from './ShortcutsDialog.jsx';
+import { pageMenuItems } from './pageMenu.js';
+import { useCanvasMoves } from './canvasMoves.js';
+import { INK_COLORS, INK_WIDTHS } from './lib/ink.js';
+import { applyTheme, getPref, setPref } from './lib/prefs.js';
 import { HymnDialog } from './HymnDialog.jsx';
 import { DebugDialog } from './DebugDialog.jsx';
 import { log } from './lib/debugLog.js';
@@ -19,7 +26,7 @@ import { joinChordPro, splitChordPro } from './lib/songtext.js';
 import { newWrite } from './editor/writing.js';
 import { renderPageCanvas } from './lib/render.js';
 import { FONTS } from './lib/text.js';
-import { keyName } from './lib/chords.js';
+import { KEY_CHOICES, keyName } from './lib/chords.js';
 import { createRecoveryQueue } from './lib/recoveryQueue.js';
 import { needsReading } from './lib/textlayer.js';
 import { planPrint } from './lib/printPlan.js';
@@ -41,13 +48,46 @@ const LEVEL_HELP = {
 const TOOLS = [
   { id: 'select', label: 'Move', icon: 'move', help: 'Move: click or drag a box to select, then drag to move (V)' },
   { id: 'text', label: 'Text box', icon: 'text', help: 'Text box: click the page to type new text (T)' },
+  { id: 'highlight', label: 'Highlighter', icon: 'highlighter', help: 'Highlighter: draw over the page; hold Shift for a straight line (H)' },
+  { id: 'pen', label: 'Pen', icon: 'pen', help: 'Pen: draw on the page; hold Shift for a straight line (P)' },
   { id: 'erase', label: 'Eraser', icon: 'eraser', help: 'Eraser: click or drag across letters to remove them (E)' },
 ];
 const CHORDPRO_EXT = new Set(['cho', 'chopro', 'crd', 'pro']);
 
 const baseName = (name) => name.replace(/\.[^.]+$/, '');
 const extension = (name) => (name.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
+const TOOL_KEYS = { v: 'select', t: 'text', h: 'highlight', p: 'pen', e: 'erase' };
+const OPENABLE = /\.(chartshift|pdf|png|jpe?g|cho|chopro|crd|pro|txt)$/i;
+// A loaded song moved by some half steps (a setlist can ask for another key).
+function inKey(song, shift) {
+  if (!shift) return song;
+  const ed = createEditor();
+  ed.setDoc({ ...song, name: '', status: '' });
+  ed.transpose(shift);
+  const { pages, write } = ed.getState();
+  return { ...song, pages, write, ids: ed.ids };
+}
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// The song's key, always in reach: a half step down or up, or straight to a key.
+function KeyControl({ editor, pages, write }) {
+  const key = useMemo(() => editor.songKey(), [editor, pages, write]);
+  const go = (index) => {
+    let steps = (index - key.index + 12) % 12;
+    if (steps > 6) steps -= 12;
+    if (steps) editor.transpose(steps);
+  };
+  return (
+    <div className="key-control" role="group" aria-label="Key of the song">
+      <IconButton icon="minus" label="Down a half step" hint="Transpose down a half step ([)" disabled={!key} onClick={() => editor.transpose(-1)} />
+      <select value={key ? key.index : ''} disabled={!key} aria-label="Key" title={key ? 'The key of the song: choose another to transpose it' : 'No chords found yet'} onChange={(e) => go(Number(e.target.value))}>
+        {!key && <option value="">No key</option>}
+        {key && KEY_CHOICES.map((k) => <option key={k.index} value={k.index}>Key of {keyName({ index: k.index, minor: key.minor })}</option>)}
+      </select>
+      <IconButton icon="plus" label="Up a half step" hint="Transpose up a half step (])" disabled={!key} onClick={() => editor.transpose(1)} />
+    </div>
+  );
+}
 
 export function App() {
   const editor = useMemo(createEditor, []);
@@ -65,8 +105,15 @@ export function App() {
   const recovery = useMemo(() => createRecoveryQueue(platform.recovery), []);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState('sections');
-  const [recent, setRecent] = useState([]);
+  const [menu, setMenu] = useState(null); // the right-click menu: { at, items }
+  const [perform, setPerform] = useState(null); // { title, songs } while playing
+  const [asking, setAsking] = useState(null); // { name, answer } while asking about unsaved changes
+  const afterSave = useRef(null); // told true once the song is saved, false if saving is given up
+  const [dropping, setDropping] = useState(false);
+  const [theme, setTheme] = useState(() => getPref('theme', 'system'));
   const [newVersion, setNewVersion] = useState(null); // a newer release found by the start-up check
+  const narrow = useMedia('(max-width: 1180px)');
+  const closeMenu = useCallback(() => setMenu(null), []);
   const { pages, selection, zoom, busy } = state;
   const hasDoc = !!pages;
 
@@ -130,6 +177,11 @@ export function App() {
       startWritten({ ...newWrite(meta, text) }, meta.title || name, `Opened ChordPro song ${meta.title || name}. Edit its words and chords on the Write tab.`);
       return;
     }
+    if (ext === 'txt') {
+      if (file.data.byteLength > LIMITS.chordProBytes) throw new Error('It is too large to be a song.');
+      startWritten(newWrite({ title: name }, pastedSongText(new TextDecoder().decode(file.data))), name, `Opened ${file.name}, with the chords put into the words. Check where they landed.`);
+      return;
+    }
     const atlases = [];
     const { pages: imported, notes } = await (ext === 'pdf' ? importPdf : importImage)(file.data, ids, atlases, progress);
     const count = imported.reduce((n, p) => n + p.pieces.length, 0);
@@ -157,13 +209,31 @@ export function App() {
     }
   }), [run, openInto]);
 
-  const confirmDiscard = useCallback(
-    () => !editor.getState().dirty || window.confirm('This song has changes that are not saved. Open something else anyway?'),
-    [editor],
-  );
+  const settleSave = (saved) => { const tell = afterSave.current; afterSave.current = null; tell?.(saved); };
+
+  // Before another song takes this one's place: save it, let it go, or stay.
+  // Answers true when it is fine to carry on.
+  const confirmDiscard = useCallback(async () => {
+    const st = editor.getState();
+    if (!st.dirty) return true;
+    // Test runs answer for themselves, except when they are testing this.
+    if (new URLSearchParams(location.search).has('debug') && !window.__askInApp) return window.confirm('Discard?');
+    const answer = await new Promise((resolve) => setAsking({ name: st.name || 'Untitled song', answer: resolve }));
+    setAsking(null);
+    if (answer !== 'save') return answer === 'discard';
+    return new Promise((resolve) => { afterSave.current = resolve; saveRef.current(false); });
+  }, [editor]);
+  const saveRef = useRef(null);
+  const startNew = useCallback(async () => { if (await confirmDiscard()) setDialog('newSong'); }, [confirmDiscard]);
+  const goHome = useCallback(async () => {
+    if (editor.getState().editing) editor.endEdit();
+    if (!(await confirmDiscard())) return;
+    editor.closeDoc();
+    recovery.clear().catch(() => {});
+  }, [editor, confirmDiscard, recovery]);
 
   const open = useCallback(async () => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     const file = await platform.openFile();
     if (file) await loadFile(file);
   }, [loadFile, confirmDiscard]);
@@ -174,13 +244,13 @@ export function App() {
   }, [loadFile]);
 
   const openSample = useCallback(async () => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     const response = await fetch('./sample.pdf');
     await loadFile({ name: 'Sample chart.pdf', data: new Uint8Array(await response.arrayBuffer()) });
   }, [loadFile, confirmDiscard]);
 
   const openFromLibrary = useCallback(async (name) => {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setDialog(null);
     let file;
     try {
@@ -198,13 +268,14 @@ export function App() {
   const writeSong = useCallback((name, { expect = null, onConflict = 'ask' } = {}) => run('Saving song…', async () => {
     const st = editor.getState();
     const data = await saveProject({ pages: st.pages, atlases: editor.atlases, ids: editor.ids, write: st.write });
-    const result = await platform.library.write(name, data, { expect, onConflict });
+    const result = await platform.library.write(name, data, { expect, onConflict }).catch((error) => { settleSave(false); throw error; });
     if (result.conflict) return setDialog({ type: 'conflict', conflict: result.conflict, expect });
     recovery.clear().catch(() => {});
     const note = result.kept?.length
       ? ` ${result.kept.length === 1 ? 'The other version was' : `${result.kept.length} other versions were`} kept as ${result.kept.map((k) => `“${k}”`).join(', ')}.`
       : result.savedAsCopy ? ' The other version was left as it was.' : '';
     editor.set({ savedAs: result.name, name: result.name, baseVersion: result.version, dirty: false, status: `Saved “${result.name}” to the library.${note}` });
+    settleSave(true);
   }), [editor, run, recovery]);
 
   const saveSong = useCallback((saveAs = false) => {
@@ -215,6 +286,8 @@ export function App() {
     if (st.savedAs && !saveAs) writeSong(st.savedAs, { expect: st.baseVersion });
     else setDialog('saveName');
   }, [editor, writeSong]);
+
+  saveRef.current = saveSong;
 
   const savePdf = useCallback(() => run('Making PDF…', async (progress) => {
     if (editor.getState().editing) editor.endEdit();
@@ -241,6 +314,13 @@ export function App() {
   // Printing starts with a preview, where the paper can be chosen.
   const requestPrint = useCallback((docs, label) => setDialog({ type: 'print', docs, label }), []);
 
+  // Playing from the screen: this song, or a setlist.
+  const performSong = useCallback(() => {
+    if (editor.getState().editing) editor.endEdit();
+    const st = editor.getState();
+    if (st.pages) setPerform({ title: '', songs: [{ name: st.name, pages: st.pages, atlases: editor.atlases, ids: editor.ids, write: st.write }] });
+  }, [editor]);
+
   const print = useCallback(() => {
     if (editor.getState().editing) editor.endEdit();
     const st = editor.getState();
@@ -257,14 +337,22 @@ export function App() {
 
   // A song from the free hymn library, opened as a written song (so it can
   // be put in another key, given a capo, and so on).
-  const openHymn = useCallback(({ hymn, number, book }) => {
-    if (!confirmDiscard()) return;
+  const openHymn = useCallback(async ({ hymn, number, book }) => {
+    if (!(await confirmDiscard())) return;
     setDialog(null);
     const { meta, text } = splitChordPro(hymn.chart);
     const credit = [hymn.writer, hymn.credit].filter(Boolean).join(' · ');
     startWritten(newWrite({ ...meta, artist: meta.artist || credit }, text), hymn.title,
       `Opened “${hymn.title}”${number ? ` (No. ${number} in ${book})` : ''} from the free hymn library (${hymn.source}, ${hymn.credit.toLowerCase() === 'public domain' ? 'public domain' : hymn.credit}). Change its key on the Write tab.`);
   }, [startWritten, confirmDiscard]);
+
+  // The toolbar's and the menu's Copy.
+  const copySelection = useCallback(() => {
+    editor.copy();
+    // Its words go to the clipboard too, for other programs (and so Paste knows what was copied last).
+    editor.clipboardText = editor.selectedText();
+    platform.writeClipboardText(editor.clipboardText);
+  }, [editor]);
 
   // Song text pasted from another program (see the paste handler below).
   const pasteSongText = useCallback((text) => {
@@ -302,11 +390,11 @@ export function App() {
   }, [startWritten]);
 
   // Makes a typed song out of a chart's recognised text. The chart itself is left as it is.
-  const convertToText = useCallback(() => {
+  const convertToText = useCallback(async () => {
     const st = editor.getState();
     const source = exportChordPro(st.pages, st.name || 'Untitled');
     if (!source) return editor.set({ status: 'This chart has no readable text yet. On the Chords tab, use “Read text from scan” first.' });
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     const { meta, text } = splitChordPro(source);
     const key = editor.songKey();
     // A long song is set in two columns, as charts usually are, to keep it to a few pages.
@@ -340,8 +428,8 @@ export function App() {
   // with the PaddleOCR word reader (far better than Tesseract on photos),
   // one band of words between the staffs at a time, and the chords go over
   // the words.
-  const makeChordChart = useCallback((readings) => {
-    if (!confirmDiscard()) return;
+  const makeChordChart = useCallback(async (readings) => {
+    if (!(await confirmDiscard())) return;
     setDialog(null);
     run('Reading the words…', async (progress) => {
       const st = editor.getState();
@@ -378,8 +466,8 @@ export function App() {
     });
   }, [editor, run, startWritten, confirmDiscard]);
 
-  const makeTabSheet = useCallback((text) => {
-    if (!confirmDiscard()) return;
+  const makeTabSheet = useCallback(async (text) => {
+    if (!(await confirmDiscard())) return;
     setDialog(null);
     const st = editor.getState();
     const { meta, text: body } = splitChordPro(text);
@@ -440,18 +528,26 @@ export function App() {
   const rescan = useCallback(() => findChords('Rescanning for chords…'), [findChords]);
 
   const loadSetlist = useCallback(async (setlist, progress) => {
-    const songs = [];
-    for (const name of setlist.songs) {
-      if (!(await platform.library.exists(name))) continue;
+    const songs = [], missing = [];
+    for (const [i, name] of setlist.songs.entries()) {
+      if (!(await platform.library.exists(name))) { missing.push(name); continue; }
       progress(`Loading ${name}…`);
       try {
-        songs.push({ name, ...(await loadProject((await platform.library.read(name)).data)) });
+        const extra = setlist.extras?.[i];
+        songs.push({ name, note: extra?.note || '', ...inKey(await loadProject((await platform.library.read(name)).data), extra?.shift || 0) });
       } catch (error) {
         throw new Error(`“${name}” could not be read. ${error.message}`);
       }
     }
+    if (!songs.length) throw new Error('None of the songs in this setlist are in the library any more.');
+    if (missing.length) editor.set({ status: `Left out ${plural(missing.length, 'song')} no longer in the library: ${missing.map((m) => `“${m}”`).join(', ')}.` });
     return songs;
-  }, []);
+  }, [editor]);
+
+  const performSetlist = useCallback((setlist) => run('Getting the songs ready…', async (progress) => {
+    const songs = await loadSetlist(setlist, progress);
+    setPerform({ title: setlist.name, songs });
+  }), [run, loadSetlist]);
 
   const setlistPdf = useCallback((setlist) => run('Building setlist…', async (progress) => {
     const data = await exportSetlistPdf(await loadSetlist(setlist, progress), progress);
@@ -464,6 +560,35 @@ export function App() {
     await run('Building setlist…', async (progress) => { songs = await loadSetlist(setlist, progress); });
     if (songs?.length) requestPrint(songs, `Setlist “${setlist.name}”`);
   }, [run, loadSetlist, requestPrint]);
+
+  // Files dropped on the window open like any other.
+  useEffect(() => {
+    let depth = 0;
+    const files = (e) => e.dataTransfer?.types?.includes('Files');
+    const enter = (e) => { if (files(e)) { e.preventDefault(); depth++; setDropping(true); } };
+    const over = (e) => { if (files(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } };
+    const leave = (e) => { if (files(e) && --depth <= 0) { depth = 0; setDropping(false); } };
+    const drop = async (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDropping(false);
+      const file = e.dataTransfer.files[0];
+      if (!file) return;
+      if (editor.getState().busy) return editor.set({ status: 'Still finishing something else. Drop the file again in a moment.' });
+      if (!OPENABLE.test(file.name)) return editor.set({ status: `“${file.name}” is not a kind of file ChartShift can open. Use a PDF, picture, ChordPro, text or ChartShift file.` });
+      if (file.size > LIMITS.fileBytes) return editor.set({ status: `“${file.name}” is too large to open.` });
+      const data = new Uint8Array(await file.arrayBuffer());
+      if (!(await confirmDiscard())) return;
+      setDialog(null);
+      await loadFile({ name: file.name, data });
+    };
+    window.addEventListener('dragenter', enter);
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => { window.removeEventListener('dragenter', enter); window.removeEventListener('dragover', over); window.removeEventListener('dragleave', leave); window.removeEventListener('drop', drop); };
+  }, [editor, loadFile, confirmDiscard]);
 
   const stepZoom = useCallback((direction) => {
     const current = editor.getState().zoom;
@@ -493,13 +618,6 @@ export function App() {
     return () => clearTimeout(timer);
   }, [editor]);
 
-  // The welcome screen lists the most recently saved songs.
-  useEffect(() => {
-    if (hasDoc) return;
-    platform.library.list()
-      .then(({ songs }) => setRecent(songs.slice().sort((a, b) => b.modified - a.modified).slice(0, 5)))
-      .catch(() => setRecent([]));
-  }, [hasDoc, dialog]);
   useEffect(() => {
     platform.setTitle(`${state.name ? `${state.name}${state.dirty ? ' •' : ''} – ` : ''}ChartShift`);
   }, [state.name, state.dirty]);
@@ -568,9 +686,10 @@ export function App() {
       if (st.busy) return;
       if (mod && e.shiftKey && key === 'd') { done(); setDialog('debug'); return; }
       if (mod && key === 'o') { done(); open(); return; }
-      if (mod && key === 'n') { done(); if (confirmDiscard()) setDialog('newSong'); return; }
+      if (mod && key === 'n') { done(); startNew(); return; }
       if (mod && key === 'h') { done(); setDialog('hymns'); return; }
       if (mod && key === 'l') { done(); setDialog('library'); return; }
+      if (key === 'f1' || (e.key === '?' && !mod)) { done(); setDialog('shortcuts'); return; }
       if (!st.pages) return;
       if (mod) {
         if (key === 's') { done(); saveSong(e.shiftKey); }
@@ -584,11 +703,13 @@ export function App() {
         else if (key === 'a') { done(); editor.selectAll(); }
         else if (key === '=' || key === '+') { done(); stepZoom(1); }
         else if (key === '-') { done(); stepZoom(-1); }
+        else if (key === '0') { done(); editor.set({ zoom: fitZoom(st.pages[st.activePage]) }); }
         return;
       }
+      if (key === 'f5') { done(); performSong(); return; }
       // Leave Space/Enter alone so focused buttons keep working.
       if (key === 'delete' || (key === 'backspace' && tag !== 'BUTTON')) { done(); editor.deleteSelection(); }
-      else if (key === 'escape') { editor.select([]); }
+      else if (key === 'escape') { if (st.tool !== 'select') editor.set({ tool: 'select' }); else editor.select([]); }
       else if (key.startsWith('arrow') && st.selection.size) {
         done();
         const step = e.shiftKey ? 10 : 1;
@@ -598,14 +719,16 @@ export function App() {
       }
       else if (key === '.') editor.selectStep(1);
       else if (key === ',') editor.selectStep(-1);
-      else if (key === 'v') editor.set({ tool: 'select' });
-      else if (key === 't') editor.set({ tool: 'text' });
-      else if (key === 'e') editor.set({ tool: 'erase' });
+      else if (key === '[') editor.transpose(-1);
+      else if (key === ']') editor.transpose(1);
+      else if (TOOL_KEYS[key]) editor.set({ tool: TOOL_KEYS[key] });
       else if (key >= '1' && key <= '5') editor.set({ level: LEVELS[Number(key) - 1] });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editor, open, saveSong, savePdf, print, stepZoom, confirmDiscard]);
+  }, [editor, open, saveSong, savePdf, print, stepZoom, confirmDiscard, performSong, fitZoom]);
+
+  useCanvasMoves(workspace, editor, hasDoc);
 
   // Copy, cut and paste. Pieces copied in ChartShift paste as pieces; text
   // from anywhere else (a song copied from Ultimate Guitar) becomes a typed
@@ -653,6 +776,7 @@ export function App() {
   const firstSelected = hasDoc && !state.editing ? pages.flatMap((page) => page.pieces).find((p) => p.kind === 'text' && selection.has(p.id)) : null;
   const style = state.editing ? state.editing.piece : firstSelected || state.textStyle;
   const none = !selection.size;
+  const inkTool = state.tool === 'highlight' || state.tool === 'pen' ? state.tool : null;
 
   const docState = !hasDoc ? '' : state.dirty ? 'Unsaved changes' : state.savedAs ? 'Saved in library' : 'Not saved to the library yet';
 
@@ -661,7 +785,9 @@ export function App() {
       <a className="skip-link" href="#workspace">Skip to the page</a>
 
       <header className="titlebar">
-        <div className="brand"><Logo /><span>ChartShift</span></div>
+        {hasDoc
+          ? <button type="button" className="brand" onClick={goHome} title="Back to the start screen" aria-label="ChartShift: back to the start screen"><Logo /><span>ChartShift</span></button>
+          : <div className="brand"><Logo /><span>ChartShift</span></div>}
         <div className="doc">
           {hasDoc && (
             <>
@@ -676,18 +802,21 @@ export function App() {
           </button>
         )}
         <div className="file-actions" role="toolbar" aria-label="File">
-          <button type="button" className="btn" onClick={() => { if (confirmDiscard()) setDialog('newSong'); }} title="Write a new song from a blank page (Ctrl+N)"><Icon name="plus" />New</button>
+          <button type="button" className="btn" onClick={startNew} title="Write a new song from a blank page (Ctrl+N)"><Icon name="plus" />New</button>
           <button type="button" className="btn" onClick={open} title="Open a PDF, image, ChordPro file or song (Ctrl+O)"><Icon name="folder" />Open</button>
           <button type="button" className="btn" onClick={() => setDialog('library')} title="Saved songs and setlists (Ctrl+L)"><Icon name="library" />Library</button>
           <button type="button" className="btn" onClick={() => setDialog('hymns')} title="Find a hymn by title or by its number in your hymnal (Ctrl+H)" aria-label="Find a hymn"><Icon name="search" /><span className="optional">Hymns</span></button>
           <button type="button" className="btn primary" onClick={() => saveSong(false)} disabled={!hasDoc} title="Save to the library (Ctrl+S)"><Icon name="save" />Save</button>
           <button type="button" className="btn" onClick={savePdf} disabled={!hasDoc} title="Save as a PDF (Ctrl+E)" aria-label="Save as PDF"><Icon name="pdf" /><span className="optional">PDF</span></button>
           <button type="button" className="btn" onClick={print} disabled={!hasDoc} title="Print preview and print (Ctrl+P)" aria-label="Print"><Icon name="print" /><span className="optional">Print</span></button>
+          <button type="button" className="btn perform-btn" onClick={performSong} disabled={!hasDoc} title="Fill the screen with the song, to play from (F5)" aria-label="Perform"><Icon name="play" /><span className="optional">Perform</span></button>
           <Menu label="More file actions" items={[
             { label: 'Save under a new name…', icon: 'save', shortcut: 'Ctrl+Shift+S', disabled: !hasDoc, onSelect: () => saveSong(true) },
             { label: 'Read sheet music…', icon: 'music', disabled: !hasDoc || !!state.write, onSelect: readSheetMusic },
             { label: 'Export as ChordPro (.cho)', icon: 'music', disabled: !hasDoc, onSelect: saveChordPro },
             { label: 'Open the sample chart', icon: 'page', onSelect: openSample },
+            { label: `Colours: ${{ system: 'same as Windows', light: 'light', dark: 'dark' }[theme]}`, icon: theme === 'dark' ? 'moon' : 'sun', onSelect: () => { const next = { system: 'light', light: 'dark', dark: 'system' }[theme]; setTheme(next); setPref('theme', next); applyTheme(next); editor.set({ status: `Colours: ${{ system: 'the same as Windows', light: 'light', dark: 'dark' }[next]}.` }); } },
+            { label: 'Keyboard and mouse…', icon: 'keyboard', shortcut: 'F1', onSelect: () => setDialog('shortcuts') },
             { label: 'Check for updates…', icon: 'update', onSelect: () => setDialog('update') },
             { label: 'Debug console…', icon: 'alert', shortcut: 'Ctrl+Shift+D', onSelect: () => setDialog('debug') },
           ]} />
@@ -702,26 +831,23 @@ export function App() {
           </div>
           <span className="divider" aria-hidden="true" />
           <Segmented label="Tool" options={TOOLS} value={state.tool} onChange={(tool) => editor.set({ tool })} />
-          <Segmented label="Select by" value={state.level} onChange={(level) => editor.set({ level })}
+          <Segmented label="Select by" value={state.level} onChange={(level) => editor.set({ level })} compact={narrow}
             options={LEVELS.map((id, i) => ({ id, label: id[0].toUpperCase() + id.slice(1), help: `${LEVEL_HELP[id]} (${i + 1})` }))} />
           <span className="divider" aria-hidden="true" />
           <div className="cluster">
-            <IconButton icon="copy" label="Copy" hint="Copy (Ctrl+C)" disabled={none} onClick={() => {
-              editor.copy();
-              // Its words go to the clipboard too, for other programs (and so Paste knows what was copied last).
-              editor.clipboardText = editor.selectedText();
-              platform.writeClipboardText(editor.clipboardText);
-            }} />
+            <IconButton icon="copy" label="Copy" hint="Copy (Ctrl+C)" disabled={none} onClick={copySelection} />
             <IconButton icon="paste" label="Paste" hint="Paste onto the current page (Ctrl+V). Text copied from a website (Ultimate Guitar) takes the page's style." onClick={pasteButton} />
             <IconButton icon="duplicate" label="Duplicate" hint="Duplicate (Ctrl+D)" onClick={editor.duplicateSelection} disabled={none} />
             <IconButton icon="trash" label="Delete" hint="Delete (Del)" onClick={editor.deleteSelection} disabled={none} />
           </div>
+          <span className="divider" aria-hidden="true" />
+          <KeyControl editor={editor} pages={pages} write={state.write} />
           <span className="spacer" />
           <div className="cluster">
             <IconButton icon="zoomOut" label="Zoom out" hint="Zoom out (Ctrl+-)" onClick={() => stepZoom(-1)} />
             <span className="zoom-value" aria-label={`Zoom ${Math.round(zoom * 100)} percent`}>{Math.round(zoom * 100)}%</span>
             <IconButton icon="zoomIn" label="Zoom in" hint="Zoom in (Ctrl++)" onClick={() => stepZoom(1)} />
-            <IconButton icon="fit" label="Fit" hint="Fit one page to the window width" onClick={() => editor.set({ zoom: fitZoom(pages[0]) })} />
+            <IconButton icon="fit" label="Fit" hint="Fit one page to the window width (Ctrl+0)" onClick={() => editor.set({ zoom: fitZoom(pages[0]) })} />
             <IconButton icon="twoPages" label="Two pages side by side" hint="Zoom so two pages fit next to each other"
               disabled={pages.length < 2} onClick={() => editor.set({ zoom: fitTwoZoom(pages) })} />
           </div>
@@ -751,39 +877,36 @@ export function App() {
         </div>
       )}
 
+      {hasDoc && inkTool && (
+        <div className="toolbar text-bar" role="toolbar" aria-label={`${inkTool === 'pen' ? 'Pen' : 'Highlighter'} style`}>
+          <span className="bar-title">{inkTool === 'pen' ? 'Pen' : 'Highlighter'}</span>
+          <div className="swatches" role="radiogroup" aria-label="Colour">
+            {INK_COLORS[inkTool].map(([color, label]) => (
+              <button key={color} type="button" role="radio" aria-checked={state.inkStyles[inkTool].color === color} aria-label={label} title={label} style={{ backgroundColor: color }}
+                onClick={() => editor.setInkStyle(inkTool, { color })} />
+            ))}
+          </div>
+          <label>Width
+            <select value={state.inkStyles[inkTool].width} onChange={(e) => editor.setInkStyle(inkTool, { width: Number(e.target.value) })}>
+              {INK_WIDTHS[inkTool].map(([w, label]) => <option key={w} value={w}>{label}</option>)}
+            </select>
+          </label>
+          <span className="muted">Hold Shift for a straight line. The marks print too.</span>
+          <span className="spacer" />
+          <button type="button" className="btn" onClick={editor.clearInk}><Icon name="trash" />Remove all marks</button>
+        </div>
+      )}
+
       <div className="body">
         <main className="workspace" id="workspace" tabIndex={-1} ref={workspace} aria-busy={!!busy}>
           {hasDoc ? (
             pages.map((page, index) => (
-              <PageView key={page.id} editor={editor} state={state} page={page} index={index} pageCount={pages.length} />
+              <PageView key={page.id} editor={editor} state={state} page={page} index={index} pageCount={pages.length}
+                onMenu={({ at, ...spot }) => setMenu({ at, items: pageMenuItems(editor, { ...spot, onCopy: copySelection, onPaste: pasteButton }) })} />
             ))
           ) : (
-            <div className="welcome">
-              <div className="welcome-head"><Logo size={40} /><h1>ChartShift</h1></div>
-              <p className="lead">Open a chord chart, tab or sheet music PDF and every line, word and letter becomes a piece you can move, erase or copy. Or start from a blank page and write a song of your own. Change the key, then save it as a PDF or print it.</p>
-              <p className="lead">Sheet music from a book? Open it, then choose <strong>Read sheet music</strong> on the Chords tab to get its chords, note names and guitar tab.</p>
-              <div className="welcome-actions">
-                <button type="button" className="btn primary large" onClick={open}><Icon name="folder" />Open a PDF or image…</button>
-                <button type="button" className="btn outline large" onClick={() => setDialog('newSong')}><Icon name="edit" />Write a new song</button>
-                <button type="button" className="btn outline large" onClick={() => setDialog('library')}><Icon name="library" />Song library</button>
-                <button type="button" className="btn outline large" onClick={() => setDialog('hymns')}><Icon name="search" />Find a hymn</button>
-              </div>
-              <h2>Recent songs</h2>
-              {recent.length ? (
-                <ul className="recent">
-                  {recent.map((song) => (
-                    <li key={song.name}>
-                      <button type="button" onClick={() => openFromLibrary(song.name)} aria-label={`Open ${song.name}`}>
-                        <Icon name="music" />
-                        <span className="name">{song.name}</span>
-                        <span className="when">{new Date(song.modified).toLocaleDateString()}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : <p className="empty">Songs you save to the library will appear here.</p>}
-              <p className="welcome-foot">New here?<button type="button" className="btn link" onClick={openSample}>Try the sample chart</button></p>
-            </div>
+            <HomeView refresh={dialog} onOpenSong={openFromLibrary} onSample={openSample} onPerform={performSetlist}
+              onAction={(id) => { if (id === 'open') open(); else if (id === 'write') startNew(); else setDialog(id); }} />
           )}
         </main>
         {hasDoc && inspectorOpen && (
@@ -802,6 +925,7 @@ export function App() {
           onRenamed={(from, to) => { if (editor.getState().savedAs === from) editor.set({ savedAs: to, name: to }); }}
           onSetlistPdf={(s) => { setDialog(null); setlistPdf(s); }}
           onSetlistPrint={(s) => { setDialog(null); setlistPrint(s); }}
+          onPerform={(s) => { setDialog(null); performSetlist(s); }}
           notify={(status) => editor.set({ status })} />
       )}
       {dialogType === 'sheet' && (
@@ -814,24 +938,30 @@ export function App() {
       )}
       {dialogType === 'newSong' && <NewSongDialog onCreate={newSong} onClose={() => setDialog(null)} />}
       {dialogType === 'hymns' && <HymnDialog onOpen={openHymn} onClose={() => setDialog(null)} />}
+      {dialogType === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialogType === 'debug' && <DebugDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialogType === 'review' && <ChordReviewDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialogType === 'saveName' && (
         <NameDialog title="Save song" label="Song name" initial={state.name || 'Untitled'} action="Save to library"
-          onClose={() => setDialog(null)}
+          onClose={() => { setDialog(null); settleSave(false); }}
           onSubmit={async (name) => {
             setDialog(null);
             await writeSong(name, { expect: name === state.savedAs ? state.baseVersion : null });
           }} />
       )}
       {dialogType === 'conflict' && (
-        <ConflictDialog conflict={dialog.conflict} onClose={() => setDialog(null)}
+        <ConflictDialog conflict={dialog.conflict} onClose={() => { setDialog(null); settleSave(false); }}
           onChoose={(onConflict) => { setDialog(null); writeSong(dialog.conflict.name, { expect: dialog.expect, onConflict }); }} />
       )}
       {dialogType === 'print' && (
         <PrintPreviewDialog docs={dialog.docs} onClose={() => setDialog(null)}
           onPrint={(choice) => { setDialog(null); printDocs(dialog.docs, choice, dialog.label); }} />
       )}
+
+      {asking && <UnsavedDialog name={asking.name} onAnswer={asking.answer} />}
+      {menu && <ContextMenu x={menu.at.x} y={menu.at.y} label="Page menu" items={menu.items} onClose={closeMenu} />}
+      {perform && <PerformView title={perform.title} songs={perform.songs} onClose={() => setPerform(null)} />}
+      {dropping && <div className="drop-veil" aria-hidden="true"><div><Icon name="folder" size={36} />Drop to open</div></div>}
 
       {busy && (
         <div className="busy" aria-hidden="true">

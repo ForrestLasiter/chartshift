@@ -194,6 +194,52 @@ const checks = {
     assert.equal(report.church.debugTitle, 'Debug console');
     assert.ok(report.church.debugLines > 5, `${report.church.debugLines} lines`);
   },
+  'a chord or a word is changed right on the page': () => {
+    const n = report.newer;
+    assert.equal(n.quickLabel, 'Change this chord');
+    assert.equal(n.quickUnnamed, 0);
+    assert.match(n.quickError, /not a chord name/);
+    assert.equal(n.quickChord, 'G/B');
+    assert.match(n.word.font, /Courier/);
+    assert.equal(n.word.bold, false);
+    assert.ok(n.word.pushed > 20, `the line moved along by ${n.word.pushed}`);
+  },
+  'the right-click menu, the highlighter and the key control work': () => {
+    const n = report.newer;
+    for (const item of ['Add a chord here…', 'Add a text box here', 'Copy', 'Paste', 'Delete']) assert.ok(n.menu.includes(item), item);
+    assert.ok(n.menu[0].startsWith('Change chord'));
+    assert.ok(n.menuFits && n.menuClosed);
+    assert.deepEqual([n.ink, n.inkBar, n.toolAfterEscape], [1, true, 'select']);
+    assert.deepEqual([n.keyWas, n.keyIs], ['Key of G', 'Key of Ab']);
+    assert.ok(n.zoomed > 1.2 && n.zoomDrift < 1, `zoomed ${n.zoomed}, drifted ${n.zoomDrift}`);
+  },
+  'leaving a changed song asks first, and the start screen shows what was saved': () => {
+    const n = report.newer;
+    assert.match(n.ask, /^Save .Newer check. first/);
+    assert.ok(n.stayed && n.home);
+    assert.ok(n.thumbs >= 1);
+    assert.deepEqual([n.homeUnnamed, n.homeH1], [0, 1]);
+  },
+  'the library knows keys and words, and setlists keep a key and a note': () => {
+    const n = report.newer;
+    assert.equal(n.songKey, 'Ab');
+    assert.ok(n.foundByWords.includes('Newer check') && n.foundByWords.length < 3, n.foundByWords.join());
+    assert.deepEqual(n.setlist.extras, [{ shift: 2, note: 'Softly' }, { shift: 0, note: '' }]);
+    assert.equal(n.setlistUnnamed, 0);
+    assert.equal(n.shiftShown, 'Bb (+2)');
+  },
+  'Perform mode opens a setlist in its keys, turns pages and closes': () => {
+    const p = report.newer.perform;
+    assert.match(p.key, /^Bb/);
+    assert.equal(p.note, 'Softly');
+    assert.match(p.status, /Left out 1 song no longer in the library/);
+    assert.ok(p.drawn >= 1 && p.turned && p.night && !p.unnamed, JSON.stringify(p));
+    assert.ok(report.newer.performClosed);
+  },
+  'the shortcuts sheet opens, and a dropped text file becomes a song': () => {
+    assert.equal(report.newer.shortcuts, 'Keyboard and mouse');
+    assert.deepEqual(report.newer.dropped, { name: 'Dropped', text: 'Verse 1\n[G]Hello th[C]ere world\n' });
+  },
   'the camera and the microphone are refused': () => {
     // Refused by the app, or (on a PC without one) not there at all; never granted.
     for (const device of ['camera', 'microphone']) assert.ok(['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(report.devices[device]), `${device}: ${report.devices[device]}`);
@@ -242,7 +288,7 @@ const checks = {
 };
 let failed = 0;
 for (const [name, check] of Object.entries(checks)) {
-  try { check(); console.log('ok   -', name); } catch (error) { failed++; console.log('FAIL -', name, '\n      ', error.message.split('\n')[0]); }
+  try { check(); console.log('ok   -', name); } catch (error) { failed++; console.log('FAIL -', name, '\n      ', error.message.split('\n').slice(0, 14).join('\n       ')); }
 }
 if (failed) { console.error(`${failed} smoke check(s) failed.`); process.exit(1); }
 console.log('All smoke checks passed.');

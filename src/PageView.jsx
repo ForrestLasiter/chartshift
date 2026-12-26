@@ -3,6 +3,7 @@ import { drawPage } from './lib/render.js';
 import { fontCss, LINE_HEIGHT, measureText } from './lib/text.js';
 import { Icon } from './icons.jsx';
 import { IconButton } from './ui.jsx';
+import { QuickBox } from './QuickBox.jsx';
 
 const DRAG_START_PX = 3;
 const SNAP_PX = 5;
@@ -61,7 +62,7 @@ function TextEditor({ editor, piece, zoom }) {
   );
 }
 
-export function PageView({ editor, state, page, index, pageCount }) {
+export function PageView({ editor, state, page, index, pageCount, onMenu }) {
   const canvasRef = useRef(null);
   const drag = useRef(null);
   const { zoom, selection, editing, tool } = state;
@@ -133,6 +134,7 @@ export function PageView({ editor, state, page, index, pageCount }) {
   const onPointerDown = (e) => {
     if (e.button !== 0) return;
     if (editor.getState().editing) editor.endEdit();
+    editor.endQuick();
     const st = editor.getState();
     const pt = toPage(e);
     const slop = 3 / zoom;
@@ -153,6 +155,15 @@ export function PageView({ editor, state, page, index, pageCount }) {
       drag.current = { mode: 'erase' };
       editor.set({ activePage: index });
       eraseAt(pt);
+      return;
+    }
+
+    if (st.tool === 'highlight' || st.tool === 'pen') {
+      const style = st.inkStyles[st.tool];
+      editor.transient = { stroke: { page: index, points: [[pt.x, pt.y]], style } };
+      drag.current = { mode: 'ink', tool: st.tool, start: pt };
+      editor.set({ activePage: index });
+      editor.requestDraw();
       return;
     }
 
@@ -236,12 +247,26 @@ export function PageView({ editor, state, page, index, pageCount }) {
       let cursor = 'default';
       if (tool === 'text') cursor = 'text';
       else if (tool === 'erase') cursor = 'cell';
+      else if (tool === 'highlight' || tool === 'pen') cursor = 'crosshair';
       else if (overHandle(pt)) cursor = 'nwse-resize';
       else if (editor.hitTest(index, pt.x, pt.y, 3 / zoom)) cursor = 'move';
       canvasRef.current.style.cursor = cursor;
       return;
     }
     if (d.mode === 'erase') return eraseAt(pt);
+    if (d.mode === 'ink') {
+      const { stroke } = editor.transient;
+      if (!stroke) return;
+      // Shift keeps the line straight: level or upright, whichever is closer.
+      if (e.shiftKey) {
+        const level = Math.abs(pt.x - d.start.x) >= Math.abs(pt.y - d.start.y);
+        stroke.points = [[d.start.x, d.start.y], level ? [pt.x, d.start.y] : [d.start.x, pt.y]];
+      } else {
+        const events = e.nativeEvent.getCoalescedEvents?.() || [];
+        for (const step of events.length ? events : [e]) { const q = toPage(step); stroke.points.push([q.x, q.y]); }
+      }
+      return editor.requestDraw();
+    }
     if (d.mode === 'move') {
       d.last = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, altKey: e.altKey };
       if (!d.moved) {
@@ -275,6 +300,7 @@ export function PageView({ editor, state, page, index, pageCount }) {
       editor.requestDraw();
     } else if (d.mode === 'move' && t.move) editor.moveSelection(t.move.dx, t.move.dy);
     else if (d.mode === 'scale' && t.scale) editor.scaleSelection(index, t.scale.f, t.scale.ox, t.scale.oy);
+    else if (d.mode === 'ink' && t.stroke) editor.addInk(index, t.stroke.points, d.tool);
     else if (d.mode === 'erase' && t.erased?.size) editor.deleteIds(t.erased, `Erased ${t.erased.size} piece${t.erased.size === 1 ? '' : 's'}.`);
     else if (d.mode === 'marquee' && t.marquee) {
       const m = t.marquee;
@@ -289,10 +315,44 @@ export function PageView({ editor, state, page, index, pageCount }) {
     } else editor.requestDraw();
   };
 
+  // Double-click changes what is there: a chord, a word, or a text box.
+  const openPiece = (hit) => {
+    if (!hit || editor.beginQuick(index, hit)) return;
+    if (hit.kind === 'text') editor.beginEditText(index, hit);
+  };
   const onDoubleClick = (e) => {
+    if (tool !== 'select') return;
     const pt = toPage(e);
-    const hit = editor.hitTest(index, pt.x, pt.y, 3 / zoom);
-    if (hit?.kind === 'text') editor.beginEditText(index, hit);
+    openPiece(editor.hitTest(index, pt.x, pt.y, 3 / zoom));
+  };
+  // Enter does the same for the selected piece.
+  const onKeyDown = (e) => {
+    if (e.key !== 'Enter' || e.ctrlKey || e.altKey) return;
+    const first = page.pieces.find((p) => selection.has(p.id) && (p.chord || p.t || p.kind === 'text'));
+    if (first) { e.preventDefault(); openPiece(first); }
+  };
+  // Right-click, or the Menu key (which reports no useful position, so the
+  // menu opens beside the selection).
+  const onContextMenu = (e) => {
+    e.preventDefault();
+    if (editor.getState().editing) editor.endEdit();
+    editor.endQuick();
+    const rect = canvasRef.current.getBoundingClientRect();
+    const byKey = e.button !== 2 && e.nativeEvent.pointerType !== 'touch';
+    let hit, pt, at = { x: e.clientX, y: e.clientY };
+    if (byKey) {
+      const b = selection.size ? editor.selectionBounds(index) : null;
+      hit = page.pieces.find((p) => selection.has(p.id)) || null;
+      pt = b ? { x: b.x + b.w, y: b.y + b.h } : { x: page.w / 2, y: page.h / 4 };
+      at = { x: rect.left + pt.x * zoom, y: rect.top + pt.y * zoom };
+    } else {
+      pt = toPage(e);
+      hit = editor.hitTest(index, pt.x, pt.y, 3 / zoom);
+      if (hit && !selection.has(hit.id)) editor.select(editor.expand(index, [hit]), { pageIndex: index });
+      else if (!hit) editor.select([], { pageIndex: index });
+      else editor.set({ activePage: index });
+    }
+    onMenu({ at, pageIndex: index, hit, x: pt.x, y: pt.y });
   };
 
   const label = `Page ${index + 1}`;
@@ -313,7 +373,7 @@ export function PageView({ editor, state, page, index, pageCount }) {
           tabIndex={0}
           role="application"
           aria-roledescription="page editor"
-          aria-label={`${label} editing surface, ${page.pieces.length} pieces. Press period or comma to select the next or previous ${state.level}, arrow keys to move it, Delete to remove it.`}
+          aria-label={`${label} editing surface, ${page.pieces.length} pieces. Press period or comma to select the next or previous ${state.level}, arrow keys to move it, Enter to change it, Delete to remove it, the Menu key for more.`}
           style={{ width: page.w * zoom, height: page.h * zoom }}
           onMouseDown={(e) => e.preventDefault()}
           onPointerDown={onPointerDown}
@@ -321,10 +381,15 @@ export function PageView({ editor, state, page, index, pageCount }) {
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
           onDoubleClick={onDoubleClick}
+          onKeyDown={onKeyDown}
+          onContextMenu={onContextMenu}
           onFocus={() => { if (editor.getState().activePage !== index) editor.set({ activePage: index }); }}
         />
         {editing && editing.pageIndex === index && (
           <TextEditor key={editing.piece.id} editor={editor} piece={editing.piece} zoom={zoom} />
+        )}
+        {state.quick && state.quick.pageIndex === index && (
+          <QuickBox key={`${state.quick.kind}-${state.quick.key}-${state.quick.rect.x}`} editor={editor} quick={state.quick} page={page} zoom={zoom} />
         )}
       </div>
     </section>
