@@ -568,7 +568,10 @@ button.brand:hover { background: var(--surface-3); }
 .perform-stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px; overflow: hidden; outline-offset: -4px; }
 .perform-stage:focus { outline: none; }
 .perform-stage.scroll { flex-direction: column; justify-content: flex-start; overflow-y: auto; }
-.perform-stage canvas { flex: none; background: #fff; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); }
+.perform-sheet { position: relative; flex: none; }
+.part-mark { position: absolute; width: 6px; border-radius: 3px; background: #d9480f; scroll-margin-top: 96px; }
+.perform-list button small { margin-left: auto; color: var(--text-2); }
+.perform-stage canvas { display: block; background: #fff; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18); }
 .perform.night canvas { filter: invert(1) hue-rotate(180deg); box-shadow: none; }
 .beat-lights { position: absolute; z-index: 2; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; padding: 8px 14px; border-radius: 20px; background: rgba(15, 18, 24, 0.82); }
 .beat-lights span { width: 14px; height: 14px; border-radius: 50%; background: #4a5263; }
@@ -583,6 +586,7 @@ button.brand:hover { background: var(--surface-3); }
 .perform-list button span { min-width: 18px; color: var(--text-2); }
 .perform-list button:hover { background: var(--surface-3); }
 .perform-list button[aria-current] { background: var(--accent-soft); color: var(--accent-text); font-weight: 650; box-shadow: inset 3px 0 0 var(--accent); }
+@media (max-width: 960px) { .perform-list { top: 104px; max-height: calc(100vh - 118px); } .part-mark { scroll-margin-top: 112px; } }
 @media (max-width: 1060px) { .shortcuts { columns: 1; } .setlist-songs li { flex-wrap: wrap; } }
 .perform-stage.two { align-items: flex-start; }
 

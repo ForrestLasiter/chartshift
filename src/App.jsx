@@ -23,8 +23,8 @@ import { loadProject, saveProject } from './lib/project.js';
 import { exportPdf, exportSetlistPdf, printImages } from './lib/exporter.js';
 import { exportChordPro, headingOf } from './lib/chordpro.js';
 import { pastedSongText } from './lib/pasteText.js';
-import { joinChordPro, splitChordPro } from './lib/songtext.js';
-import { newWrite } from './editor/writing.js';
+import { joinChordPro, splitChordPro, wordsOnly } from './lib/songtext.js';
+import { layoutWritten, newWrite } from './editor/writing.js';
 import { renderPageCanvas } from './lib/render.js';
 import { FONTS } from './lib/text.js';
 import { KEY_CHOICES, keyName } from './lib/chords.js';
@@ -373,6 +373,30 @@ export function App() {
     const st = editor.getState();
     if (st.pages) requestPrint([{ pages: st.pages, atlases: editor.atlases }], 'Song');
   }, [editor, requestPrint]);
+
+  // The song as text without its chords: { meta, text }, or null (and a word about why).
+  const justWords = useCallback(() => {
+    if (editor.getState().editing) editor.endEdit();
+    const st = editor.getState();
+    const source = st.write ? st.write : splitChordPro(exportChordPro(st.pages, st.name || 'Untitled') || '');
+    const text = wordsOnly(source.text);
+    if (!text) { editor.set({ status: st.write ? 'There are no words in this song yet.' : 'No words are known in this chart. For a scan, use “Read text from scan” on the Chords tab first.' }); return null; }
+    return { title: source.meta.title || st.name || 'Untitled', artist: source.meta.artist, text, columns: st.write?.columns };
+  }, [editor]);
+
+  const printWords = useCallback(() => {
+    const words = justWords();
+    if (!words) return;
+    const pages = layoutWritten({ ...newWrite({ title: words.title, artist: words.artist }, words.text), columns: words.columns }, { piece: 1, group: 1, page: 1 });
+    requestPrint([{ pages, atlases: [] }], 'Words only');
+  }, [justWords, requestPrint]);
+
+  const copyWords = useCallback(async () => {
+    const words = justWords();
+    if (!words) return;
+    await platform.writeClipboardText(`${words.title}\n\n${words.text}\n`);
+    editor.set({ status: 'Copied the words, without the chords. Paste them wherever you like.' });
+  }, [editor, justWords]);
 
   const saveChordPro = useCallback(async () => {
     const st = editor.getState();
@@ -870,6 +894,8 @@ export function App() {
             { label: 'Save under a new name…', icon: 'save', shortcut: 'Ctrl+Shift+S', disabled: !hasDoc, onSelect: () => saveSong(true) },
             { label: 'Read sheet music…', icon: 'music', disabled: !hasDoc || !!state.write, onSelect: readSheetMusic },
             { label: 'Export as ChordPro (.cho)', icon: 'music', disabled: !hasDoc, onSelect: saveChordPro },
+            { label: 'Print the words only…', icon: 'print', disabled: !hasDoc, onSelect: printWords },
+            { label: 'Copy the words only', icon: 'copy', disabled: !hasDoc, onSelect: copyWords },
             { label: 'Open the sample chart', icon: 'page', onSelect: openSample },
             { label: `Colours: ${{ system: 'same as Windows', light: 'light', dark: 'dark' }[theme]}`, icon: theme === 'dark' ? 'moon' : 'sun', onSelect: () => { const next = { system: 'light', light: 'dark', dark: 'system' }[theme]; setTheme(next); setPref('theme', next); applyTheme(next); editor.set({ status: `Colours: ${{ system: 'the same as Windows', light: 'light', dark: 'dark' }[next]}.` }); } },
             { label: 'Find and replace…', icon: 'search', shortcut: 'Ctrl+F', disabled: !hasDoc, onSelect: () => setFinding(true) },

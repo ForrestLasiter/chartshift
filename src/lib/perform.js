@@ -1,5 +1,41 @@
 // The arithmetic behind Perform mode, kept apart from the screen so it can be tested.
 
+import { pageWords } from './pageWords.js';
+import { sectionLabel } from './chordpro.js';
+
+/**
+ * The parts of a song to jump to: [{ page, label, y }], in playing order (down
+ * each column, then the next). Named sections are used where a page has them,
+ * otherwise headings such as "Chorus" are looked for in its words.
+ */
+export function songParts(pages) {
+  const parts = [], seen = new Set();
+  pages.forEach((page, n) => {
+    let found = [];
+    for (const section of page.sections || []) {
+      const pieces = page.pieces.filter((p) => p.section === section.id);
+      // A part that runs on to the next page is only listed where it starts.
+      if (!pieces.length || seen.has(section.id)) continue;
+      seen.add(section.id);
+      found.push({ label: section.label, x: Math.min(...pieces.map((p) => p.x)), y: Math.min(...pieces.map((p) => p.y)) });
+    }
+    if (!page.sections?.length) {
+      const rows = new Map();
+      for (const word of pageWords(page)) rows.set(word.row, [...(rows.get(word.row) || []), word]);
+      for (const row of rows.values()) {
+        const label = row.length <= 6 && sectionLabel(row.map((w) => w.text).join(' '));
+        if (label) found.push({ label, x: row[0].x, y: Math.min(...row.map((w) => w.y)) });
+      }
+    }
+    const columns = [];
+    for (const x of found.map((f) => f.x).sort((a, b) => a - b)) if (!columns.length || x - columns.at(-1) > page.w * 0.2) columns.push(x);
+    const column = (f) => columns.findLastIndex((x) => f.x >= x);
+    found = found.sort((a, b) => column(a) - column(b) || a.y - b.y);
+    parts.push(...found.map(({ label, x, y }) => ({ page: n, label, x, y })));
+  });
+  return parts;
+}
+
 /** Every page of every song, in order: [{ song, page }]. */
 export const flatten = (counts) => counts.flatMap((n, song) => Array.from({ length: n }, (_, page) => ({ song, page })));
 

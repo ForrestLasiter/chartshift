@@ -32,7 +32,7 @@ const GROUPS = [
   ['Perform mode', [
     ['Right, Down, Space, Page Down', 'Next page (page-turner pedals send these)'],
     ['Left, Up, Page Up', 'Page before'],
-    ['N and P', 'Next or previous song'], ['S', 'Auto-scroll'], ['M', 'Metronome'], ['D', 'Dark pages'], ['+ and −', 'Change key'], ['Esc', 'Leave'],
+    ['N and P', 'Next or previous song'], ['1 to 9', 'Go to that part of the song'], ['S', 'Auto-scroll'], ['M', 'Metronome'], ['D', 'Dark pages'], ['+ and −', 'Change key'], ['Esc', 'Leave'],
   ]],
 ];
 

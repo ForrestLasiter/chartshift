@@ -19,7 +19,8 @@ const result = spawnSync(electron, packaged ? [] : ['.'], {
 const line = (result.stdout || '').split('\n').find((l) => l.startsWith('SMOKE REPORT:'));
 if (!line) {
   console.error(result.stdout, result.stderr);
-  throw new Error('The smoke test did not produce a report.');
+  const why = result.error?.code === 'ETIMEDOUT' ? 'It was stopped after 4 minutes.' : `It ended with ${result.signal || `code ${result.status}`}.`;
+  throw new Error(`The smoke test did not produce a report. ${why}`);
 }
 const report = JSON.parse(line.slice('SMOKE REPORT:'.length));
 console.log(JSON.stringify(report, null, 2));
@@ -235,6 +236,16 @@ const checks = {
     assert.match(p.status, /Left out 1 song no longer in the library/);
     assert.ok(p.drawn >= 1 && p.turned && p.night && !p.unnamed, JSON.stringify(p));
     assert.ok(report.newer.performClosed);
+  },
+  'Perform mode jumps to a part of the song and points it out': () => {
+    const { parts, partsUnnamed, jumped } = report.newer;
+    assert.ok(parts.length > 1 && parts.some((p) => /verse|chorus/i.test(p)), parts.join());
+    assert.equal(partsUnnamed, 0);
+    assert.deepEqual(jumped, { moved: true, onSheet: true, listClosed: true, marked: true });
+  },
+  'the words can be printed without the chords': () => {
+    assert.equal(report.newer.wordsSheet[0], 'Print preview');
+    assert.ok(report.newer.wordsSheet[1] >= 1);
   },
   'the shortcuts sheet opens, and a dropped text file becomes a song': () => {
     assert.equal(report.newer.shortcuts, 'Keyboard and mouse');

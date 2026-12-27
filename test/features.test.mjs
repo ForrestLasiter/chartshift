@@ -6,8 +6,9 @@ import { createRequire } from 'node:module';
 import { followers } from '../src/editor/quick.js';
 import { INK_STYLES, inkPiece, simplify } from '../src/lib/ink.js';
 import { validateSong } from '../src/lib/songSchema.js';
-import { beatsPerBar, clampTempo, flatten, tempoFromTaps, trimmed } from '../src/lib/perform.js';
-import { describeSong, searchSongs, sortSongs } from '../src/lib/songInfo.js';
+import { beatsPerBar, clampTempo, flatten, songParts, tempoFromTaps, trimmed } from '../src/lib/perform.js';
+import { wordsOnly } from '../src/lib/songtext.js';
+import { describeSong, searchSongs, setlistText, sortSongs } from '../src/lib/songInfo.js';
 import { getPref } from '../src/lib/prefs.js';
 import { findOnPages, pageWords, replaceInSong } from '../src/lib/pageWords.js';
 
@@ -126,4 +127,29 @@ test('a file opened from Explorer is found on the command line, and nothing else
   assert.equal(fileFromArgs(['app.exe', `${abs}run.exe`, 'relative.pdf', `--x=${abs}a.pdf`]), null);
   assert.equal(fileFromArgs([`${abs}self.pdf`]), null);
   assert.equal(fileFromArgs(undefined), null);
+});
+
+test('the words of a song, without chords, tab or parts that are only played', () => {
+  const song = ['[Intro]', '[G] [C] | [D]', '', 'Verse 1', '[G]Morn[C]ing  has [D/F#]broken', '(softly)', '', 'Chorus', '', '{start_of_tab: Riff}', 'e|--3--|', '{end_of_tab}', 'Bridge', '[1]Sing', '[Chorus] x2'].join('\n');
+  assert.equal(wordsOnly(song), 'Verse 1\nMorning has broken\n(softly)\n\nChorus\n\nBridge\nSing\n\nChorus');
+  assert.equal(wordsOnly('[G] [C]\n[D]'), '');
+  // As read from a chart: playing facts, plain tab, and a gap after every line.
+  assert.equal(wordsOnly('Key of G - for guitar\nCapo: 2\n\nVerse 1\n[G]One\n\n[C]Two\n\nVerse 2\nThree\nFour\n\nIntro\ne|---0---0--|\nB|-1--1h3--|'), 'Verse 1\nOne\nTwo\n\nVerse 2\nThree\nFour');
+  assert.equal(wordsOnly('Key of David, open the door\nTempo of my heart'), 'Key of David, open the door\nTempo of my heart');
+  assert.equal(wordsOnly('No chords\n\n\nat all'), 'No chords\n\nat all');
+});
+
+test('the parts of a song, down each column in turn, each listed once', () => {
+  const text = (id, words, x, y, section) => ({ id, kind: 'text', text: words, x, y, w: 60, h: 14, ...(section ? { section } : null) });
+  const headings = { w: 600, h: 800, sections: [], pieces: [text(1, 'Bridge', 320, 100), text(2, 'Verse 1', 50, 100), text(3, 'Chorus', 50, 400), text(4, 'Just some words', 50, 120)] };
+  assert.deepEqual(songParts([headings]).map((p) => p.label), ['Verse 1', 'Chorus', 'Bridge']);
+  const one = { w: 600, h: 800, sections: [{ id: 7, label: 'Tag' }], pieces: [text(1, 'Tag', 50, 90, 7)] };
+  assert.deepEqual(songParts([one, one, headings]).map((p) => [p.page, p.label]), [[0, 'Tag'], [2, 'Verse 1'], [2, 'Chorus'], [2, 'Bridge']]);
+  assert.deepEqual(songParts([{ w: 1, h: 1, pieces: [] }]), []);
+});
+
+test('a setlist as text gives the order, the keys it is played in and the notes', () => {
+  const infos = new Map([['A', { key: 'G' }], ['B', { key: 'Em' }]]);
+  assert.equal(setlistText({ name: 'Sunday', songs: ['A', 'B', 'C'], extras: [{ shift: 2, note: 'softly' }, { shift: -5, note: '' }, null] }, infos), 'Sunday\n\n1. A (A) - softly\n2. B (Bm)\n3. C');
+  assert.equal(setlistText({ name: 'S', songs: ['A'] }), 'S\n\n1. A');
 });

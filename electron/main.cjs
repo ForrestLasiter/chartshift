@@ -97,6 +97,8 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // A test window that something covers must not be slowed down: the checks would hang.
+      backgroundThrottling: !TESTING,
     },
   });
   win.loadURL(DEV ? 'http://localhost:5183' : `app://chartshift/index.html${TESTING ? '?sample&debug' : ''}`);

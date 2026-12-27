@@ -43,10 +43,15 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
   whenSampleOpens(win, async () => {
     await fs.writeFile(output, await capture(win));
     const page = (code) => win.webContents.executeJavaScript(code);
-    const report = await page(`(async () => { try {
+    // Each finished check is named as it happens, so a run that hangs shows where.
+    const started = Date.now();
+    const reached = (name) => console.error(`SMOKE STEP ${((Date.now() - started) / 1000).toFixed(1)}s ${name}`);
+    win.webContents.on('console-message', (e) => { if (String(e.message).startsWith('SMOKE STEP ')) reached(e.message.slice(11)); });
+    const results = await page(`(async () => { try {
       const lib = window.chartshift.library, rec = window.chartshift.recovery;
       const bytes = new Uint8Array([80, 75, 5, 6]), other = new Uint8Array([80, 75, 5, 6, 1]), third = new Uint8Array([80, 75, 5, 6, 2]);
-      const out = { status: document.querySelector('[role=status]').textContent };
+      const found = { status: document.querySelector('[role=status]').textContent };
+      const out = new Proxy(found, { set: (all, key, value) => { all[key] = value; console.log('SMOKE STEP ' + key); return true; } });
 
       // Library basics.
       const first = await lib.write('Smoke song', bytes);
@@ -319,9 +324,10 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       u.settingOff = (await window.chartshift.settings.set({ checkUpdatesAtStartup: false })).checkUpdatesAtStartup;
       u.noteWhenOff = !!document.querySelector('.update-note');
       out.updates = u;
-      return out;
+      return found;
     } catch (error) { return { pageError: String(error && error.stack || error) }; } })()`);
-    if (report.pageError) throw new Error('in-page checks failed: ' + report.pageError);
+    if (results.pageError) throw new Error('in-page checks failed: ' + results.pageError);
+    const report = new Proxy(results, { set: (all, key, value) => { all[key] = value; reached(key); return true; } });
 
     // Sheet music: a chord chart has no staffs to read; an engraved hymn
     // (handed in by the smoke run) gives chords, note names and guitar tab.
@@ -582,6 +588,14 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       const p1 = where(); key('PageDown', {}, document.activeElement); await sleep(300); r.perform.turned = where() !== p1;
       key('d', {}, document.activeElement); await sleep(150); r.perform.night = stage.classList.contains('night');
       key('d', {}, document.activeElement);
+      key('Home', {}, document.activeElement); await sleep(200);
+      press('Parts', stage); await sleep(150);
+      r.parts = [...stage.querySelectorAll('.perform-list li button')].map((b) => b.childNodes[1].textContent);
+      r.partsUnnamed = unnamed(stage);
+      stage.querySelectorAll('.perform-list li button')[r.parts.length - 1].click(); await sleep(300);
+      const atPart = where(), sheetBox = stage.querySelector('.perform-sheet').getBoundingClientRect(), flag = stage.querySelector('.part-mark').getBoundingClientRect();
+      key('1', {}, document.activeElement); await sleep(300);
+      r.jumped = { moved: where() !== atPart, onSheet: flag.top >= sheetBox.top && flag.bottom <= sheetBox.bottom + 1, listClosed: !stage.querySelector('.perform-list'), marked: !!stage.querySelector('.part-mark') };
       key('Escape', {}, document.activeElement); stage.dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(400);
       r.performClosed = !document.querySelector('dialog.perform');
       // The shortcuts sheet, and the dark colours.
@@ -614,6 +628,10 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       await window.__openFile('Again.pdf', pdf); await idle();
       r.pdfChords = [chordsBefore.join(' '), __editor.chordList().map((c) => c.text).join(' ')];
       r.pdfWords = [...new Set(S().pages[0].pieces.filter((p) => p.t).map((p) => p.t))].slice(0, 12);
+      // A sheet of the words for the singers.
+      press('More file actions'); await sleep(200); press('Print the words only…'); await until(dialog); await sleep(400);
+      r.wordsSheet = [dialog().querySelector('h2').textContent, dialog().querySelectorAll('canvas, img').length];
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(250);
       // Several files into the library at once.
       const bytes = (text) => async () => new TextEncoder().encode(text);
       const chords = '{title: Many One}' + String.fromCharCode(10) + '[G]Hello [C]there';
@@ -876,6 +894,14 @@ const SCENES = [
     await __h.sleep(500); await __h.idle(); await __h.sleep(500);
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true })); await __h.sleep(200);
     __h.type(document.querySelector('.find-bar input[type=search]'), 'lift it up');`],
+  ['33-perform-parts', `
+    await __h.press('Perform'); await __h.sleep(500);
+    [...document.querySelectorAll('dialog.perform button')].find((b) => b.textContent.trim() === 'Parts').click(); await __h.sleep(200);`],
+  ['34-perform-jump', `document.querySelectorAll('dialog.perform .perform-list li button')[2].click(); await __h.sleep(250);`],
+  ['35-words-only', `
+    document.querySelector('dialog.perform').dispatchEvent(new Event('cancel', { cancelable: true })); await __h.sleep(400);
+    await __h.press('More file actions');
+    [...document.querySelectorAll('[role=menuitem]')].find((x) => x.textContent.includes('Print the words only')).click(); await __h.sleep(700);`],
 ];
 
 function runShots(win, { folder }) {

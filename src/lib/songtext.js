@@ -84,6 +84,49 @@ export function chordsUsed(text) {
   return [...seen];
 }
 
+// Things on a chart that nobody sings: a string of tab, and facts about playing it.
+const TAB_LINE = /^\s*[A-Ga-g]?[#b]?\s*\|[-–—\d|hpbsxr~\/\\().\s]*[-–—]{2}[-–—\d|hpbsxr~\/\\().\s]*$/i;
+const PLAYING_FACT = /^\s*(?:key(?:\s+of|\s*:)\s*[A-G](?:#|b|♯|♭)?m?(?![\p{L}'’])|(?:capo|tempo|bpm|tuning)\b\s*[:\d])/iu;
+
+/**
+ * The song without its chords, for singers: headings and words only. Tab,
+ * lines of nothing but chords, and parts that had no words (an intro) go.
+ */
+export function wordsOnly(text) {
+  const out = [];
+  let inTab = false, heading = null, hadLines = false;
+  // A heading is held back until its part turns out to have words. One with
+  // nothing under it at all ("Chorus") means "sing it again", so it stays.
+  const settle = () => { if (heading && !hadLines) out.push('', heading); heading = null; };
+  for (const line of text.split('\n')) {
+    if (/^\s*\{(?:start_of_tab|sot)\b/i.test(line)) { settle(); inTab = true; continue; }
+    if (/^\s*\{(?:end_of_tab|eot)\b/i.test(line)) { inTab = false; continue; }
+    if (inTab || DIRECTIVE.test(line) || PLAYING_FACT.test(line)) continue;
+    const label = headingOf(line);
+    if (label) { settle(); heading = label; hadLines = false; continue; }
+    if (!line.trim()) { if (!heading) out.push(''); continue; }
+    hadLines = true;
+    if (TAB_LINE.test(line)) continue;
+    const words = line.replace(/\[[^\]\n]*\]/g, '').replace(/\s+/g, ' ').trim();
+    if (!/[\p{L}\p{N}]/u.test(words)) continue;
+    if (heading) { out.push('', heading); heading = null; }
+    out.push(words);
+  }
+  settle();
+  // Taking the chord rows off a chart can leave every line with a gap after
+  // it. Where a whole named part is like that, the gaps mean nothing: close
+  // them. (With no heading, a gap may be all that divides the verses.)
+  const parts = [[]];
+  for (const line of out) { if (headingOf(line)) parts.push([]); parts.at(-1).push(line); }
+  const closed = parts.flatMap((part) => {
+    if (!headingOf(part[0] || '')) return part;
+    const body = part.slice(1);
+    const spread = body.filter(Boolean).length > 1 && !body.some((line, i) => line && body[i + 1]);
+    return spread ? [part[0], ...body.filter(Boolean), ''] : part;
+  });
+  return closed.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 // --- structure ---------------------------------------------------------------
 
 // "{start_of_tab: Line 1}" starts a block of tab, which counts as a section.

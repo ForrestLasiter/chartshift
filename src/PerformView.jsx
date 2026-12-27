@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { createEditor } from './editor/store.js';
 import { boundsOf, renderPageCanvas } from './lib/render.js';
 import { keyName } from './lib/chords.js';
-import { beatsPerBar, clampTempo, flatten, scrollSpeed, tempoFromTaps, trimmed } from './lib/perform.js';
+import { beatsPerBar, clampTempo, flatten, scrollSpeed, songParts, tempoFromTaps, trimmed } from './lib/perform.js';
 import { getPref, setPref } from './lib/prefs.js';
 import { present } from './lib/platform.js';
 import { Icon } from './icons.jsx';
@@ -17,9 +17,10 @@ const LAYOUTS = [
   { id: 'scroll', label: 'Scroll', icon: 'scroll' },
 ];
 const HIDE_AFTER_MS = 3200;
+const MARK_MS = 1800;
 
-// One page drawn to fit the space it is given.
-function Sheet({ page, atlases, box, fitWidth, trim, label }) {
+// One page drawn to fit the space it is given. `mark` points out a part just jumped to.
+function Sheet({ page, atlases, box, fitWidth, trim, label, mark }) {
   const ref = useRef(null);
   const part = useMemo(() => (trim ? trimmed(page, boundsOf(page.pieces.filter((p) => !p.frame))) : { x: 0, y: 0, w: page.w, h: page.h }), [page, trim]);
   const zoom = fitWidth ? Math.min(box.w / part.w, 3) : Math.min(box.w / part.w, box.h / part.h);
@@ -33,7 +34,12 @@ function Sheet({ page, atlases, box, fitWidth, trim, label }) {
     canvas.getContext('2d').drawImage(whole, -Math.round(part.x * scale), -Math.round(part.y * scale));
     whole.width = whole.height = 0; // hand the memory back at once
   }, [page, atlases, part, zoom]);
-  return <canvas ref={ref} role="img" aria-label={label} style={{ width: w, height: h }} />;
+  return (
+    <div className="perform-sheet" style={{ width: w, height: h }}>
+      <canvas ref={ref} role="img" aria-label={label} style={{ width: w, height: h }} />
+      {mark && <span className="part-mark" aria-hidden="true" style={{ left: Math.max(0, (mark.x - part.x) * zoom - 12), top: Math.max(0, (mark.y - part.y) * zoom - 2), height: 16 * zoom + 4 }} />}
+    </div>
+  );
 }
 
 // A steady beat: a row of lights, and a click if it is switched on.
@@ -89,7 +95,8 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const [trim, setTrim] = useState(() => getPref('performTrim', true));
   const [speed, setSpeed] = useState(() => getPref('performSpeed', 4));
   const [scrolling, setScrolling] = useState(false);
-  const [listOpen, setListOpen] = useState(false);
+  const [open, setOpen] = useState(''); // 'songs' | 'parts': the list that is showing
+  const [mark, setMark] = useState(null);
   const [beating, setBeating] = useState(false);
   const [sound, setSound] = useState(() => getPref('performClick', false));
   const [tempos, setTempos] = useState({});
@@ -106,6 +113,7 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const beats = beatsPerBar(meta?.time);
   const beat = useMetronome({ running: beating, tempo, beats, sound });
   const key = ed.songKey();
+  const parts = useMemo(() => songParts(st.pages), [st.pages]);
 
   useEffect(() => {
     const el = dialog.current, opener = document.activeElement;
@@ -135,9 +143,24 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const goSong = (n) => {
     if (n < 0 || n >= editors.length) return;
     setAt(sheets.findIndex((s) => s.song === n));
-    setListOpen(false);
+    setOpen('');
+    setMark(null);
     stage.current.scrollTo({ top: 0 });
   };
+  // Straight to a verse or the chorus, with a mark beside it for a moment.
+  const goPart = (part) => {
+    if (!part) return;
+    const page = layout === 'two' ? part.page - (part.page % 2) : part.page;
+    if (layout !== 'scroll') setAt(sheets.findIndex((s) => s.song === song) + page);
+    setOpen('');
+    setMark({ ...part });
+  };
+  useEffect(() => {
+    if (!mark) return undefined;
+    if (layout === 'scroll') stage.current.querySelector('.part-mark')?.scrollIntoView({ block: 'start', behavior: scrolling || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const timer = setTimeout(() => setMark(null), MARK_MS);
+    return () => clearTimeout(timer);
+  }, [mark]); // eslint-disable-line react-hooks/exhaustive-deps
   const turn = (direction) => {
     if (layout === 'scroll') {
       const el = stage.current;
@@ -201,7 +224,7 @@ export function PerformView({ title, songs, start = 0, onClose }) {
       n: () => goSong(song + 1), p: () => goSong(song - 1), m: () => setBeating(!beating), s: toggleScroll,
       d: toggle(dark, setDark, 'performDark'), '+': () => transpose(1), '=': () => transpose(1), '-': () => transpose(-1),
     }[k];
-    if (act) { e.preventDefault(); act(); }
+    if (act) { e.preventDefault(); act(); } else if (/^[1-9]$/.test(k) && parts[k - 1]) { e.preventDefault(); goPart(parts[k - 1]); }
   };
 
   const nameOf = (i) => songs[i].name || 'Untitled song';
@@ -215,12 +238,15 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const shift = shifts[song] || 0;
 
   return (
-    <dialog ref={dialog} className={`perform${dark ? ' night' : ''}${awake || listOpen ? '' : ' quiet'}`} aria-label={`Performing ${title || nameOf(0)}`}
-      onCancel={(e) => { e.preventDefault(); if (listOpen) setListOpen(false); else onClose(); }} onKeyDown={onKeyDown} onPointerMove={wake} onFocus={wake}>
+    <dialog ref={dialog} className={`perform${dark ? ' night' : ''}${awake || open ? '' : ' quiet'}`} aria-label={`Performing ${title || nameOf(0)}`}
+      onCancel={(e) => { e.preventDefault(); if (open) setOpen(''); else onClose(); }} onKeyDown={onKeyDown} onPointerMove={wake} onFocus={wake}>
       <header className="perform-bar">
         <button type="button" className="btn" onClick={onClose} title="Leave Perform mode (Esc)"><Icon name="close" />Done</button>
         {editors.length > 1 && (
-          <button type="button" className="btn" aria-expanded={listOpen} aria-controls="perform-list" onClick={() => setListOpen(!listOpen)}><Icon name="list" />Songs</button>
+          <button type="button" className="btn" aria-expanded={open === 'songs'} aria-controls="perform-list" onClick={() => setOpen(open === 'songs' ? '' : 'songs')}><Icon name="list" />Songs</button>
+        )}
+        {parts.length > 1 && (
+          <button type="button" className="btn" aria-expanded={open === 'parts'} aria-controls="perform-parts" title="Go to a verse or the chorus (keys 1 to 9)" onClick={() => setOpen(open === 'parts' ? '' : 'parts')}><Icon name="arrowDown" />Parts</button>
         )}
         <div className="perform-title">
           <h2>{nameOf(song)}</h2>
@@ -257,7 +283,7 @@ export function PerformView({ title, songs, start = 0, onClose }) {
         </div>
       )}
 
-      {listOpen && (
+      {open === 'songs' && (
         <nav id="perform-list" className="perform-list" aria-label={title || 'Songs'}>
           <h3>{title || 'Songs'}</h3>
           <ol>
@@ -268,10 +294,21 @@ export function PerformView({ title, songs, start = 0, onClose }) {
         </nav>
       )}
 
+      {open === 'parts' && (
+        <nav id="perform-parts" className="perform-list" aria-label="Parts of the song">
+          <h3>Parts of the song</h3>
+          <ol>
+            {parts.map((part, i) => (
+              <li key={`${part.page}-${i}`}><button type="button" onClick={() => { goPart(part); stage.current.focus(); }}><span>{i + 1}</span>{part.label}{pagesHere > 1 && <small>page {part.page + 1}</small>}</button></li>
+            ))}
+          </ol>
+        </nav>
+      )}
+
       <div className={`perform-stage ${layout}`} ref={stage} tabIndex={0} role="group" aria-label="The song. Space or the arrow keys turn the page."
-        onClick={(e) => { if (listOpen) return setListOpen(false); if (layout === 'scroll') return undefined; const r = stage.current.getBoundingClientRect(); return turn(e.clientX < r.left + r.width / 3 ? -1 : 1); }}>
+        onClick={(e) => { if (open) return setOpen(''); if (layout === 'scroll') return undefined; const r = stage.current.getBoundingClientRect(); return turn(e.clientX < r.left + r.width / 3 ? -1 : 1); }}>
         {cell && shown.map((s) => (
-          <Sheet key={`${s.song}-${s.page}`} page={st.pages[s.page]} atlases={ed.atlases} box={cell} fitWidth={layout === 'scroll'} trim={trim}
+          <Sheet key={`${s.song}-${s.page}`} page={st.pages[s.page]} atlases={ed.atlases} box={cell} fitWidth={layout === 'scroll'} trim={trim} mark={mark?.page === s.page ? mark : null}
             label={`${nameOf(s.song)}, page ${s.page + 1}`} />
         ))}
         {layout === 'scroll' && upNext && <button type="button" className="btn outline large" onClick={(e) => { e.stopPropagation(); goSong(song + 1); }}>Next song: {upNext}</button>}

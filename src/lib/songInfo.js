@@ -44,6 +44,17 @@ async function readInfo(data) {
   return describeSong(validateSong(JSON.parse(text)));
 }
 
+/** A setlist as plain text, to paste into a message: the order, keys and notes. */
+export function setlistText({ name, songs, extras }, infos = new Map()) {
+  const lines = songs.map((song, i) => {
+    const { shift = 0, note = '' } = extras?.[i] || {};
+    const key = parseKey(infos.get(song)?.key || '');
+    const plays = key ? keyName({ ...key, index: (key.index + shift + 24) % 12 }) : '';
+    return `${i + 1}. ${song}${plays ? ` (${plays})` : ''}${note ? ` - ${note}` : ''}`;
+  });
+  return [name, '', ...lines].join('\n');
+}
+
 const idOf = (song) => `${song.name}|${song.modified}|${song.size}`;
 
 /**

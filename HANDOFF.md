@@ -1,6 +1,6 @@
 # Where things stand (2026-12-26)
 
-Released: 0.15.0. In 0.14.0 (Perform mode, on-page editing, highlighter and pen, key control, dark colours, start screen, library search, setlist keys and notes). In 0.15.0: find and replace, many files into the library at once, `.chartshift` files opened from Explorer, searchable PDFs, an in-app dialog for unsaved work.
+Released: 0.16.0. In 0.14.0 (Perform mode, on-page editing, highlighter and pen, key control, dark colours, start screen, library search, setlist keys and notes). In 0.15.0: find and replace, many files into the library at once, `.chartshift` files opened from Explorer, searchable PDFs, an in-app dialog for unsaved work. In 0.16.0: jumping to parts in Perform mode (`songParts` in perform.js), printing or copying the words only (`wordsOnly` in songtext.js), a setlist copied as text (`setlistText` in songInfo.js).
 
 Not tried on real things yet: a printer, a page-turner pedal, two PCs on one library, the Explorer file link (needs an install).
 

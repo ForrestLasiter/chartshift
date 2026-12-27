@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { boundsOf, renderPageCanvas } from './lib/render.js';
 import { isChord } from './lib/chords.js';
-import { library } from './lib/platform.js';
+import { library, writeClipboardText } from './lib/platform.js';
 import { PAPERS, defaultChoice, describeSheet, nearestPaper, pageSizes, placeOnSheet, planPrint } from './lib/printPlan.js';
 import { Icon } from './icons.jsx';
 import { IconButton, Menu, TabPanel, Tabs } from './ui.jsx';
-import { SORTS, gatherInfo, searchSongs, sortSongs } from './lib/songInfo.js';
+import { SORTS, gatherInfo, searchSongs, setlistText, sortSongs } from './lib/songInfo.js';
 import { getPref, setPref } from './lib/prefs.js';
 import { keyName, parseKey } from './lib/chords.js';
 import { KeySelect, TIMES } from './WriteTab.jsx';
@@ -388,6 +388,7 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                 <div className="row end wrap">
                   <button type="button" className="btn danger" onClick={() => removeSetlist(setlist.name)}>Delete setlist</button>
                   <span className="grow" />
+                  <button type="button" className="btn outline" disabled={!setlist.songs.length} title="Copy the order, keys and notes, to paste into a message" onClick={async () => { await writeClipboardText(setlistText(setlist, infos)); say(`Copied “${setlist.name}” as text. Paste it into a message.`); }}><Icon name="copy" />Copy as text</button>
                   <button type="button" className="btn outline" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPrint(setlist)}><Icon name="print" />Print setlist</button>
                   <button type="button" className="btn outline" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPdf(setlist)}><Icon name="pdf" />Save as one PDF</button>
                   <button type="button" className="btn primary" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onPerform(setlist)}><Icon name="play" />Perform</button>
