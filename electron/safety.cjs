@@ -78,6 +78,9 @@ const LIMITS = {
   printPages: 500,
   printImageBytes: 80 * MB,
   hymnalBytes: 4 * MB,         // the hymnal numbers file
+  tagBytes: 4 * MB,            // the song tags file
+  tagsPerSong: 12,
+  tagLength: 30,
   hymnalBooks: 20,
   hymnalEntries: 5000,
   exportBytes: 1024 * MB,     // a PDF or ChordPro file being saved
@@ -126,6 +129,30 @@ function cleanExtra(extra) {
 function formatSetlist(songs, extras) {
   if (!Array.isArray(songs) || songs.length > LIMITS.setlistSongs) throw new Error('That setlist has too many songs.');
   return JSON.stringify(parseSetlist(JSON.stringify({ songs: songs.map(String), extras: extras || [] })), null, 2);
+}
+
+/** A song's tags, tidied: no blanks, no repeats (whatever the capitals). */
+function cleanTags(tags) {
+  const seen = new Set(), out = [];
+  for (const raw of Array.isArray(tags) ? tags : []) {
+    if (typeof raw !== 'string') continue;
+    const tag = raw.replace(/[\s,]+/g, ' ').trim().slice(0, LIMITS.tagLength).trim();
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    out.push(tag);
+    if (out.length === LIMITS.tagsPerSong) break;
+  }
+  return out;
+}
+
+// The tags of every song: { songs: { name: [tag] } } in the file; the plain
+// { name: [tag] } here. Anything else in the file is dropped.
+function parseTags(text) {
+  if (text.length > LIMITS.tagBytes) throw new Error('The song tags file is too large.');
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error('The song tags file is damaged.'); }
+  const songs = data?.songs && typeof data.songs === 'object' && !Array.isArray(data.songs) ? data.songs : {};
+  return Object.fromEntries(Object.entries(songs).map(([name, tags]) => [name.slice(0, 120), cleanTags(tags)]).filter(([, tags]) => tags.length));
 }
 
 // The church's hymnals, by their index: { books: [{ name, entries: [{ number,
@@ -257,6 +284,6 @@ ${css}
 module.exports = {
   APP_ORIGIN, DEV_ORIGIN, CONTENT_SECURITY_POLICY, LIMITS, SONG_EXT, SETLIST_EXT,
   isTrustedUrl, isInside, resolveAppPath, createSerialQueue,
-  OPEN_EXT, fileFromArgs, safeName, parseSetlist, formatSetlist, parseHymnals, planZipImport, decideWrite, copyName,
+  OPEN_EXT, fileFromArgs, safeName, parseSetlist, formatSetlist, parseHymnals, parseTags, cleanTags, planZipImport, decideWrite, copyName,
   checkPrintPages, buildPrintHtml,
 };

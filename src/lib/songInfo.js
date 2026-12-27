@@ -100,7 +100,7 @@ export function searchSongs(songs, infos, query) {
   const out = [];
   for (const song of songs) {
     const info = infos.get(song.name);
-    if (!wanted || plain(`${song.name} ${info?.artist || ''}`).includes(wanted)) { out.push({ song, info, found: '', rank: 0 }); continue; }
+    if (!wanted || plain(`${song.name} ${info?.artist || ''} ${(song.tags || []).join(' ')}`).includes(wanted)) { out.push({ song, info, found: '', rank: 0 }); continue; }
     if (wanted.length < 3 || !info?.words) continue;
     const words = info.words.split(' '), flat = words.map(plain);
     const text = flat.join(' ');
@@ -110,6 +110,13 @@ export function searchSongs(songs, infos, query) {
     out.push({ song, info, found: `…${words.slice(from, from + 10).join(' ')}…`, rank: 1 });
   }
   return out.sort((a, b) => a.rank - b.rank);
+}
+
+/** Every tag in use, in order, with how many songs have it: [[tag, count]]. */
+export function allTags(songs) {
+  const count = new Map();
+  for (const song of songs) for (const tag of song.tags || []) count.set(tag, (count.get(tag) || 0) + 1);
+  return [...count].sort(([a], [b]) => a.localeCompare(b));
 }
 
 export const SORTS = { name: 'Name', recent: 'Last saved', key: 'Key' };

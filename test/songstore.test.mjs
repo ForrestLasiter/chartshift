@@ -231,6 +231,29 @@ test('moving the same library twice adds nothing new the second time', async () 
   assert.equal(to.get(third.conflicts[0].savedAs + SONG), 'a newer edit');
 });
 
+test('tags are tidied, spelled alike, follow a rename, and merge', async () => {
+  const f = folder();
+  assert.deepEqual(await store.readTagsIn(f.dir), {});
+  assert.deepEqual(await store.setTagsIn(f.dir, 'A', [' Christmas', 'christmas', '', 'slow  one', 7]), ['Christmas', 'slow one']);
+  assert.deepEqual(await store.setTagsIn(f.dir, 'B', ['CHRISTMAS']), ['Christmas'], 'spelled like the one in use');
+  await Promise.all([store.setTagsIn(f.dir, 'C', ['x']), store.setTagsIn(f.dir, 'D', ['y'])]);
+  await store.renameTagsIn(f.dir, 'A', 'A2');
+  await store.renameTagsIn(f.dir, 'Nothing', 'Else');
+  await store.setTagsIn(f.dir, 'C', []);
+  await store.setTagsIn(f.dir, '__proto__', ['odd']);
+  await store.mergeTagsInto(f.dir, { B: ['Opening', 'christmas'], E: ['new'] });
+  const tags = await store.readTagsIn(f.dir);
+  assert.deepEqual(Object.keys(tags).sort(), ['A2', 'B', 'D', 'E', '__proto__']);
+  assert.deepEqual([tags.A2, tags.B, tags.D, tags.E], [['Christmas', 'slow one'], ['Christmas', 'Opening'], ['y'], ['new']]);
+});
+
+test('a damaged tags file is left alone', async () => {
+  const f = folder();
+  fs.writeFileSync(path.join(f.dir, store.TAGS), '{oops');
+  await assert.rejects(store.setTagsIn(f.dir, 'A', ['x']), /damaged/);
+  assert.equal(fs.readFileSync(path.join(f.dir, store.TAGS), 'utf8'), '{oops');
+});
+
 test('hymnal numbers merge into a library without overwriting', async () => {
   const f = folder();
   const ours = { books: [{ name: 'Church Hymnal', entries: [{ number: '209', title: 'Amazing Grace', hymn: 'wc:a' }] }], current: 'Church Hymnal' };

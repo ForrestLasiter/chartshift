@@ -243,6 +243,27 @@ const checks = {
     assert.equal(partsUnnamed, 0);
     assert.deepEqual(jumped, { moved: true, onSheet: true, listClosed: true, marked: true });
   },
+  'songs are tagged and filtered by tag': () => {
+    const { tags } = report.newer;
+    assert.deepEqual(tags.shown, ['Christmas', 'slow']);
+    assert.ok(tags.before > 1);
+    assert.deepEqual(tags.filtered, ['Newer check']);
+    assert.equal(tags.unnamed, 0);
+  },
+  'a setlist is copied and renamed, and a new one never replaces another': () => {
+    const { copied } = report.newer;
+    assert.equal(copied.now, 'Week after');
+    assert.deepEqual(copied.sets, [['Newer set', 2, 2], ['Week after', 2, 2]]);
+    assert.match(copied.refused, /already exists/);
+    assert.equal(copied.kept, 2);
+    assert.deepEqual(copied.offered, ['Newer check']);
+    assert.deepEqual(copied.added, [['Newer check', 'Not there', 'Newer check'], 2]);
+  },
+  'a capo in Perform mode changes the shapes and not the key': () => {
+    const { capo } = report.newer;
+    assert.match(capo.key, /^Bb/);
+    assert.deepEqual({ ...capo, key: '' }, { key: '', says: 'Capo 3: G shapes', changed: true, stays: '3', back: true });
+  },
   'the words can be printed without the chords': () => {
     assert.equal(report.newer.wordsSheet[0], 'Print preview');
     assert.ok(report.newer.wordsSheet[1] >= 1);

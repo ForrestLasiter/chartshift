@@ -101,6 +101,7 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const [sound, setSound] = useState(() => getPref('performClick', false));
   const [tempos, setTempos] = useState({});
   const [shifts, setShifts] = useState({});
+  const [capos, setCapos] = useState({});
   const [box, setBox] = useState(null);
   const [awake, setAwake] = useState(true);
   const taps = useRef([]);
@@ -112,7 +113,11 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const tempo = clampTempo(tempos[song] ?? (meta?.tempo || 90));
   const beats = beatsPerBar(meta?.time);
   const beat = useMetronome({ running: beating, tempo, beats, sound });
-  const key = ed.songKey();
+  const shift = shifts[song] || 0, capo = capos[song] || 0;
+  // The key the band is in. With a capo on, the page shows the shapes to play instead.
+  const homeKeys = useMemo(() => editors.map((e) => e.songKey()), [editors]);
+  const key = homeKeys[song] && { ...homeKeys[song], index: (homeKeys[song].index + shift + 24) % 12 };
+  const shapes = (fret) => keyName({ ...key, index: (key.index - fret + 12) % 12 });
   const parts = useMemo(() => songParts(st.pages), [st.pages]);
 
   useEffect(() => {
@@ -188,11 +193,16 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const toggle = (value, set, pref) => () => { set(!value); if (pref) setPref(pref, !value); };
   const setTempo = (n) => setTempos({ ...tempos, [song]: clampTempo(n) });
   const tap = () => { taps.current = [...taps.current.slice(-12), performance.now()]; const found = tempoFromTaps(taps.current); if (found) setTempo(found); };
-  const transpose = (d) => {
+  // Always worked out from the song as it was opened, so nothing drifts.
+  const play = (nextShift, nextCapo) => {
     if (!key) return;
-    ed.transpose(d);
-    setShifts({ ...shifts, [song]: ((shifts[song] || 0) + d) % 12 });
+    ed.setDoc({ ...songs[song], ids: { ...songs[song].ids }, status: '' });
+    if (nextShift) ed.transpose(nextShift);
+    if (nextCapo) ed.capo(nextCapo);
+    setShifts({ ...shifts, [song]: nextShift });
+    setCapos({ ...capos, [song]: nextCapo });
   };
+  const transpose = (d) => play((shift + d) % 12, capo);
 
   useEffect(() => {
     if (!scrolling) return undefined;
@@ -213,7 +223,7 @@ export function PerformView({ title, songs, start = 0, onClose }) {
 
   const onKeyDown = (e) => {
     e.stopPropagation();
-    if (e.target.tagName === 'INPUT') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const onButton = e.target.tagName === 'BUTTON';
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -235,7 +245,6 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const where = layout === 'scroll' ? '' : `Page ${here.page + 1}${second ? `–${second.page + 1}` : ''} of ${pagesHere}`;
   const lastOfSong = layout === 'scroll' || (second ? second.page : here.page) === pagesHere - 1;
   const upNext = lastOfSong && song + 1 < editors.length ? nameOf(song + 1) : '';
-  const shift = shifts[song] || 0;
 
   return (
     <dialog ref={dialog} className={`perform${dark ? ' night' : ''}${awake || open ? '' : ' quiet'}`} aria-label={`Performing ${title || nameOf(0)}`}
@@ -250,13 +259,19 @@ export function PerformView({ title, songs, start = 0, onClose }) {
         )}
         <div className="perform-title">
           <h2>{nameOf(song)}</h2>
-          <span>{[editors.length > 1 && `${song + 1} of ${editors.length}`, where, meta?.capo && `Capo ${meta.capo}`].filter(Boolean).join(' · ')}</span>
+          <span>{[editors.length > 1 && `${song + 1} of ${editors.length}`, where, songs[song].write?.meta.capo && `Capo ${songs[song].write.meta.capo}`].filter(Boolean).join(' · ')}</span>
           {songs[song].note && <span className="perform-note">{songs[song].note}</span>}
         </div>
         <div className="cluster" role="group" aria-label="Key">
           <IconButton icon="minus" label="Down a half step" hint="Down a half step (-)" disabled={!key} onClick={() => transpose(-1)} />
           <span className="perform-key" aria-live="polite" title="Changed here only: the saved song keeps its key">{key ? keyName(key) : '–'}{shift ? <small> ({shift > 0 ? '+' : ''}{shift})</small> : null}</span>
           <IconButton icon="plus" label="Up a half step" hint="Up a half step (+)" disabled={!key} onClick={() => transpose(1)} />
+          {key && !songs[song].write?.meta.capo && (
+            <select value={capo} aria-label="Capo" title="Shows the shapes to play with a capo on; the key stays the same" onChange={(e) => play(shift, Number(e.target.value))}>
+              <option value={0}>No capo</option>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((fret) => <option key={fret} value={fret}>Capo {fret}: {shapes(fret)} shapes</option>)}
+            </select>
+          )}
         </div>
         <div className="cluster" role="group" aria-label="Metronome">
           <IconButton icon="metronome" label="Metronome" hint={beating ? 'Stop the beat (M)' : 'Start the beat (M)'} aria-pressed={beating} onClick={() => setBeating(!beating)} />

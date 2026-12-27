@@ -5,7 +5,7 @@ import { library, writeClipboardText } from './lib/platform.js';
 import { PAPERS, defaultChoice, describeSheet, nearestPaper, pageSizes, placeOnSheet, planPrint } from './lib/printPlan.js';
 import { Icon } from './icons.jsx';
 import { IconButton, Menu, TabPanel, Tabs } from './ui.jsx';
-import { SORTS, gatherInfo, searchSongs, setlistText, sortSongs } from './lib/songInfo.js';
+import { SORTS, allTags, gatherInfo, searchSongs, setlistText, sortSongs } from './lib/songInfo.js';
 import { getPref, setPref } from './lib/prefs.js';
 import { keyName, parseKey } from './lib/chords.js';
 import { KeySelect, TIMES } from './WriteTab.jsx';
@@ -223,6 +223,36 @@ function SetlistSongs({ setlist, known, infos, onChange }) {
   );
 }
 
+// Songs to add to a setlist: type to narrow the list, Enter adds the first.
+function AddSongs({ songs, infos, starred, setlist, onAdd }) {
+  const [query, setQuery] = useState('');
+  const rows = sortSongs(searchSongs(songs, infos, query), 'name', starred);
+  const add = (name) => { onAdd(name); setQuery(''); };
+  return (
+    <div className="add-songs" role="group" aria-label="Add songs to the setlist">
+      <label className="field">Add songs
+        <input type="search" value={query} placeholder="Type a title, writer, tag or a line of the words; Enter adds the first" onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && query.trim() && rows.length) { e.preventDefault(); add(rows[0].song.name); } }} />
+      </label>
+      {rows.length ? (
+        <ul>
+          {rows.map(({ song, info, found }) => {
+            const times = setlist.songs.filter((n) => n === song.name).length;
+            return (
+              <li key={song.name}>
+                <button type="button" aria-label={`Add ${song.name}${times ? ', already in the setlist' : ''}`} onClick={() => add(song.name)}>
+                  <Icon name={times ? 'check' : 'plus'} /><span className="name">{song.name}</span>
+                  <span className="when">{found || [info?.key, times && 'in the setlist'].filter(Boolean).join(' · ')}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="empty">{songs.length ? 'No songs match that.' : 'The library has no songs yet.'}</p>}
+    </div>
+  );
+}
+
 export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, onPerform, onAddFiles, notify }) {
   const [tab, setTab] = useState('songs');
   const [infos, setInfos] = useState(() => new Map());
@@ -236,6 +266,9 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
   const [current, setCurrent] = useState('');
   const [newSetlist, setNewSetlist] = useState('');
   const [renaming, setRenaming] = useState(null);
+  const [tagging, setTagging] = useState(null); // the song whose tags are being typed
+  const [tag, setTag] = useState('');
+  const [naming, setNaming] = useState(null); // 'rename' | 'copy': what is being done to the setlist
   const [message, setMessage] = useState('');
 
   const refresh = async () => {
@@ -252,7 +285,9 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
     await refresh();
   };
 
-  const rows = sortSongs(searchSongs(data.songs, infos, search), SORTS[sort] ? sort : 'name', starred).filter((r) => !onlyStarred || starred.has(r.song.name));
+  const tags = allTags(data.songs);
+  const shownTag = tags.some(([t]) => t === tag) ? tag : '';
+  const rows = sortSongs(searchSongs(data.songs, infos, search), SORTS[sort] ? sort : 'name', starred).filter((r) => (!onlyStarred || starred.has(r.song.name)) && (!shownTag || r.song.tags?.includes(shownTag)));
   const setlist = data.setlists.find((s) => s.name === current) || data.setlists[0];
   const known = new Set(data.songs.map((s) => s.name));
 
@@ -265,17 +300,28 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
     setRenaming(null);
     if (to && to !== from) { const renamed = await library.rename(from, to); if (starred.has(from)) star(new Set([...starred].map((n) => (n === from ? renamed : n)))); onRenamed?.(from, renamed); say(`Renamed to “${renamed}”.`); }
   });
+  const saveTags = guard(async (name, text) => {
+    setTagging(null);
+    const saved = await library.setTags(name, text.split(','));
+    say(saved.length ? `“${name}” is tagged ${saved.join(', ')}.` : `“${name}” has no tags.`);
+  });
+  const nameSetlist = guard(async (setlist, how, name) => {
+    if (!name || (how === 'rename' && name === setlist.name)) return setNaming(null);
+    const made = how === 'rename' ? await library.renameSetlist(setlist.name, name) : await library.createSetlist(name, setlist.songs, setlist.extras);
+    setNaming(null);
+    setCurrent(made);
+    say(how === 'rename' ? `Setlist renamed to “${made}”.` : `“${setlist.name}” copied to “${made}”.`);
+  });
   const saveSetlist = guard(async (name, list, extras) => { await library.saveSetlist(name, list, extras); });
   const addTo = (s, name) => { saveSetlist(s.name, [...s.songs, name], [...s.songs.map((_, i) => s.extras?.[i] || null), null]); say(`Added “${name}” to ${s.name}.`); };
   const createSetlist = guard(async (e) => {
     e.preventDefault();
     const name = newSetlist.trim();
     if (!name) return;
-    if (data.setlists.some((s) => s.name === name)) return say(`A setlist called “${name}” already exists.`);
-    await library.saveSetlist(name, []);
-    setCurrent(name);
+    const made = await library.createSetlist(name, []);
+    setCurrent(made);
     setNewSetlist('');
-    say(`Setlist “${name}” created.`);
+    say(`Setlist “${made}” created.`);
   });
   const removeSetlist = guard(async (name) => {
     if (!window.confirm(`Move the setlist “${name}” to the Recycle Bin? The songs in it are kept.`)) return;
@@ -309,14 +355,22 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
 
         {tab === 'songs' && (
           <TabPanel prefix="library" id="songs" className="stack">
-            <div className="row">
-              <label className="search grow">
+            <div className="row wrap song-tools">
+              <label className="search">
                 <span className="sr-only">Search songs</span>
                 <Icon name="search" />
-                <input type="search" value={search} placeholder="Search by title, writer or a line of the words" onChange={(e) => setSearch(e.target.value)} />
+                <input type="search" value={search} placeholder="Search by title, writer, tag or a line of the words" onChange={(e) => setSearch(e.target.value)} />
               </label>
               <button type="button" className="btn outline" title="Add PDFs, pictures, ChordPro, text or ChartShift files, as many as you like" onClick={guard(async () => { const report = await onAddFiles(); if (report) { say(report); await refresh(); } })}><Icon name="plus" />Add files…</button>
               <button type="button" className="btn outline" aria-pressed={onlyStarred} onClick={() => setOnlyStarred(!onlyStarred)}><Icon name="star" />Favourites</button>
+              {tags.length > 0 && (
+                <label className="inline">Tag
+                  <select value={shownTag} onChange={(e) => setTag(e.target.value)}>
+                    <option value="">All songs</option>
+                    {tags.map(([name, count]) => <option key={name} value={name}>{name} ({count})</option>)}
+                  </select>
+                </label>
+              )}
               <label className="inline">Sort by
                 <select value={sort} onChange={(e) => { setSort(e.target.value); setPref('librarySort', e.target.value); }}>
                   {Object.entries(SORTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -333,6 +387,13 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                         <button type="submit" className="btn primary">Save name</button>
                         <button type="button" className="btn outline" onClick={() => setRenaming(null)}>Cancel</button>
                       </form>
+                    ) : tagging === song.name ? (
+                      <form className="row grow" onSubmit={(e) => { e.preventDefault(); saveTags(song.name, e.target.elements.tags.value); }}>
+                        <strong className="tagging">{song.name}</strong>
+                        <input className="grow" name="tags" type="text" defaultValue={(song.tags || []).join(', ')} autoFocus maxLength={400} placeholder="e.g. Christmas, Communion, slow" aria-label={`Tags for ${song.name}, with commas between`} />
+                        <button type="submit" className="btn primary">Save tags</button>
+                        <button type="button" className="btn outline" onClick={() => setTagging(null)}>Cancel</button>
+                      </form>
                     ) : (
                       <>
                         <IconButton icon="star" label={`Favourite: ${song.name}`} className="star" aria-pressed={starred.has(song.name)}
@@ -342,12 +403,14 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                           <span className="when">{[info?.artist, info?.pages > 1 && plural(info.pages, 'page'), new Date(song.modified).toLocaleDateString()].filter(Boolean).join(' · ')}</span>
                           {found && <span className="when found">{found}</span>}
                         </button>
+                        {song.tags?.map((t) => <button key={t} type="button" className="tag" title={`Show only songs tagged ${t}`} aria-label={`Show only ${t} songs`} aria-pressed={shownTag === t} onClick={() => setTag(shownTag === t ? '' : t)}>{t}</button>)}
                         {info?.key && <span className="key-tag" title={`Key of ${info.key}`}><span className="sr-only">Key of </span>{info.key}</span>}
                         <Menu label={`More for ${song.name}`} items={[
                           { label: 'Open', icon: 'folder', onSelect: () => onOpenSong(song.name) },
                           { label: 'Perform', icon: 'play', onSelect: () => onPerform({ name: '', songs: [song.name] }) },
                           ...data.setlists.map((s) => ({ label: `Add to “${s.name}”`, icon: 'plus', onSelect: () => addTo(s, song.name) })),
-                          { label: 'Rename', icon: 'edit', onSelect: () => setRenaming(song.name) },
+                          { label: 'Rename', icon: 'edit', onSelect: () => { setTagging(null); setRenaming(song.name); } },
+                          { label: 'Tags…', icon: 'tag', onSelect: () => { setRenaming(null); setTagging(song.name); } },
                           { label: 'Move to the Recycle Bin', icon: 'trash', danger: true, onSelect: () => removeSong(song.name) },
                         ]} />
                       </>
@@ -371,20 +434,29 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
             </form>
             {setlist ? (
               <>
-                <label className="field">Setlist
-                  <select value={setlist.name} onChange={(e) => setCurrent(e.target.value)}>
-                    {data.setlists.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.songs.length})</option>)}
-                  </select>
-                </label>
+                {naming ? (
+                  <form className="row bottom" onSubmit={(e) => { e.preventDefault(); nameSetlist(setlist, naming, e.target.elements.name.value.trim()); }}>
+                    <label className="field grow">{naming === 'rename' ? `New name for “${setlist.name}”` : `Name for the copy of “${setlist.name}”`}
+                      <input name="name" type="text" defaultValue={naming === 'rename' ? setlist.name : ''} autoFocus maxLength={120} placeholder="e.g. Sunday 19 October" />
+                    </label>
+                    <button type="submit" className="btn primary">{naming === 'rename' ? 'Save name' : 'Make the copy'}</button>
+                    <button type="button" className="btn outline" onClick={() => setNaming(null)}>Cancel</button>
+                  </form>
+                ) : (
+                  <div className="row bottom">
+                    <label className="field grow">Setlist
+                      <select value={setlist.name} onChange={(e) => setCurrent(e.target.value)}>
+                        {data.setlists.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.songs.length})</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="btn outline" onClick={() => setNaming('rename')}><Icon name="edit" />Rename…</button>
+                    <button type="button" className="btn outline" title="Start another setlist from this one" onClick={() => setNaming('copy')}><Icon name="duplicate" />Copy…</button>
+                  </div>
+                )}
                 {setlist.songs.length
                   ? <SetlistSongs setlist={setlist} known={known} infos={infos} onChange={(names, extras) => saveSetlist(setlist.name, names, extras)} />
                   : <p className="empty">This setlist is empty. Add songs below, in the order you will play them.</p>}
-                <label className="field">Add a song
-                  <select value="" onChange={(e) => e.target.value && addTo(setlist, e.target.value)}>
-                    <option value="">Choose a song…</option>
-                    {data.songs.map((s) => <option key={s.name} value={s.name}>{s.name}</option>)}
-                  </select>
-                </label>
+                <AddSongs songs={data.songs} infos={infos} starred={starred} setlist={setlist} onAdd={(name) => addTo(setlist, name)} />
                 <div className="row end wrap">
                   <button type="button" className="btn danger" onClick={() => removeSetlist(setlist.name)}>Delete setlist</button>
                   <span className="grow" />

@@ -96,13 +96,14 @@ export function setTitle(title) {
 function memoryLibrary() {
   const songs = new Map();
   const setlists = new Map();
+  const tags = new Map();
   let counter = 0;
   let hymnals = { books: [], current: null };
   const put = (name, data) => { const version = `v${++counter}`; songs.set(name, { data, modified: Date.now(), version }); return version; };
   return {
     info: async () => ({ dir: '(browser preview: songs are kept in memory only)', clouds: [] }),
     list: async () => ({
-      songs: [...songs].map(([name, s]) => ({ name, modified: s.modified, size: s.data.length })).sort((a, b) => a.name.localeCompare(b.name)),
+      songs: [...songs].map(([name, s]) => ({ name, modified: s.modified, size: s.data.length, tags: tags.get(name) || [] })).sort((a, b) => a.name.localeCompare(b.name)),
       setlists: [...setlists].map(([name, list]) => ({ name, ...list })).sort((a, b) => a.name.localeCompare(b.name)),
     }),
     read: async (name) => ({ data: songs.get(name).data, version: songs.get(name).version }),
@@ -123,10 +124,23 @@ function memoryLibrary() {
       if (songs.has(to)) throw new Error(`A song called “${to}” already exists.`);
       songs.set(to, songs.get(from));
       songs.delete(from);
+      if (tags.has(from)) { tags.set(to, tags.get(from)); tags.delete(from); }
       for (const [name, list] of setlists) setlists.set(name, { ...list, songs: list.songs.map((s) => (s === from ? to : s)) });
       return to;
     },
     saveSetlist: async (name, songs, extras) => { setlists.set(name, { songs: songs.slice(), ...(extras ? { extras } : null) }); return name; },
+    createSetlist: async (name, songs, extras) => {
+      if ([...setlists.keys()].some((n) => n.toLowerCase() === name.toLowerCase())) throw new Error(`A setlist called “${name}” already exists.`);
+      setlists.set(name, { songs: songs.slice(), ...(extras ? { extras } : null) });
+      return name;
+    },
+    renameSetlist: async (from, to) => {
+      if (setlists.has(to)) throw new Error(`A setlist called “${to}” already exists.`);
+      setlists.set(to, setlists.get(from));
+      setlists.delete(from);
+      return to;
+    },
+    setTags: async (name, list) => { tags.set(name, [...new Set(list.map((t) => t.trim()).filter(Boolean))]); return tags.get(name); },
     removeSetlist: async (name) => { setlists.delete(name); },
     reveal: async () => {},
     exportAll: async () => null,

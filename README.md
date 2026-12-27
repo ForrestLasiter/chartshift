@@ -31,7 +31,7 @@ Other scripts: `npm test` (unit tests), `node scripts/song-to-text.mjs <song.cha
 - **Change it where you see it**: double-click a chord or a word to retype it in the same font (the rest of the line makes room), right-click for everything else, and change the key from the toolbar. F1 lists every shortcut.
 - **Find and replace** (Ctrl+F): words or a chord, on a chart or in a typed song.
 - **Highlighter and pen**: draw on the page; the marks move, erase and print like anything else.
-- **Perform** (F5): the song or a whole setlist full screen, one page, two pages or scrolling, turned with the keyboard, mouse or a page-turner pedal. Dark pages, live key change, metronome, tap tempo and auto-scroll. **Parts** (or keys 1 to 9) goes straight to a verse or the chorus and marks it.
+- **Perform** (F5): the song or a whole setlist full screen, one page, two pages or scrolling, turned with the keyboard, mouse or a page-turner pedal. Dark pages, live key change, capo shapes, metronome, tap tempo and auto-scroll. **Parts** (or keys 1 to 9) goes straight to a verse or the chorus and marks it.
 - **Light and dark** colours, following Windows unless you choose (More menu).
 - **Scan cleanup** (automatic on scans and photos): straightens tilted pages, whitens grey or unevenly lit paper, drops specks. "Remove stray specks" catches leftovers.
 - **Sections**: name a group of lines (Verse, Chorus…), then move it up/down, repeat it, or delete it and close the gap. "Find sections from headings" does this from the text: it recognises bracketed headings as used by Ultimate Guitar (`[Verse 1]`, `[Chorus]`, `[Guitar Solo]`, `[Chorus] x2`) as well as plain ones (`Verse 1`, `Chorus x2`, `Bridge:`). A scan needs "Read text from scan" first.
@@ -39,7 +39,7 @@ Other scripts: `npm test` (unit tests), `node scripts/song-to-text.mjs <song.cha
 - **Layout**: fit a song on one page, or large print.
 - **Words only**: print a sheet of the words for singers, or copy them, without chords, tab or instrumental parts (More menu).
 - **ChordPro**: open `.cho`/`.chopro` files and export to `.cho`.
-- **Finding songs**: the library searches titles, writers and the words themselves, shows each song's key, sorts, and keeps favourites. A setlist can give each song its own key and a note, and can be copied as text to paste into a message.
+- **Finding songs**: the library searches titles, writers and the words themselves, shows each song's key, sorts, and keeps favourites. **Tags** such as Christmas or Communion go on a song from its menu; click one, or use the Tag list, to see only those songs. A setlist can be renamed or copied to start the next one, can give each song its own key and a note, and can be copied as text to paste into a message.
 - **Add files** to the library many at once (or drop several on the window). Double-clicking a `.chartshift` file in Explorer opens it here.
 - **PDFs with their words in them**: a saved PDF can be searched and copied from, and opens again with its chords known.
 - **Library**: every song and setlist lives in one folder (`Documents\ChartShift Library` by default). Export/import the whole library as a zip, or keep the folder inside OneDrive/Google Drive/Dropbox to sync. Setlists save or print as one PDF.

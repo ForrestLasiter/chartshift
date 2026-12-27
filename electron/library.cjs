@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs/promises');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
 const JSZip = require('jszip');
-const { LIMITS, SONG_EXT: SONG, SETLIST_EXT: SETLIST, safeName, parseSetlist, formatSetlist, parseHymnals, planZipImport, createSerialQueue } = require('./safety.cjs');
+const { LIMITS, SONG_EXT: SONG, SETLIST_EXT: SETLIST, safeName, parseSetlist, formatSetlist, parseHymnals, parseTags, planZipImport, createSerialQueue } = require('./safety.cjs');
 const store = require('./songStore.cjs');
 
 const { versionOf, writeAtomic, isLibraryFile } = store;
@@ -36,7 +36,7 @@ const songPath = (name) => path.join(libraryDir(), safeName(name) + SONG);
 const setlistPath = (name) => path.join(libraryDir(), safeName(name) + SETLIST);
 // The church's hymnal numbers live with the songs, so a synced library
 // shares them between PCs.
-const { HYMNALS, readHymnalsIn, mergeHymnalsInto } = store;
+const { HYMNALS, readHymnalsIn, mergeHymnalsInto, TAGS } = store;
 const hymnalsPath = () => path.join(libraryDir(), HYMNALS);
 
 // The song's name when a file is one of the library's own, else null.
@@ -85,7 +85,10 @@ async function list() {
   }
   songs.sort((a, b) => a.name.localeCompare(b.name));
   setlists.sort((a, b) => a.name.localeCompare(b.name));
-  return { songs, setlists };
+  // Damaged tags must not hide the songs.
+  let tags = {};
+  try { tags = await store.readTagsIn(dir); } catch { /* shown without tags */ }
+  return { songs: songs.map((song) => ({ ...song, tags: Object.hasOwn(tags, song.name) ? tags[song.name] : [] })), setlists };
 }
 
 // Saving goes through songStore.writeSong, which never destroys a version of a
@@ -140,6 +143,7 @@ function register(getWindow, handle) {
   handle('library:rename', async (_e, from, to) => {
     // An exclusive rename: it fails rather than overwriting a song of that name.
     if (!(await store.renameExclusive(songPath(from), songPath(to)))) throw new Error(`A song called “${safeName(to)}” already exists.`);
+    try { await store.renameTagsIn(libraryDir(), from, safeName(to)); } catch { /* the song is renamed either way */ }
     // Keep setlists pointing at the renamed song.
     const { setlists } = await list();
     for (const setlist of setlists) {
@@ -153,6 +157,16 @@ function register(getWindow, handle) {
     await writeAtomic(setlistPath(name), Buffer.from(formatSetlist(songs, extras)));
     return safeName(name);
   });
+  // A new setlist never replaces one that is there (Windows takes "sunday" and "Sunday" as one name).
+  handle('library:createSetlist', async (_e, name, songs, extras) => {
+    if (!(await store.writeNew(setlistPath(name), Buffer.from(formatSetlist(songs, extras))))) throw new Error(`A setlist called “${safeName(name)}” already exists.`);
+    return safeName(name);
+  });
+  handle('library:renameSetlist', async (_e, from, to) => {
+    if (!(await store.renameExclusive(setlistPath(from), setlistPath(to)))) throw new Error(`A setlist called “${safeName(to)}” already exists.`);
+    return safeName(to);
+  });
+  handle('library:setTags', (_e, name, tags) => store.setTagsIn(libraryDir(), safeName(name), tags));
   handle('library:removeSetlist', (_e, name) => shell.trashItem(setlistPath(name)));
   handle('library:reveal', () => shell.openPath(libraryDir()));
   handle('library:readHymnals', () => readHymnalsIn(libraryDir()));
@@ -179,6 +193,7 @@ function register(getWindow, handle) {
       count++;
     }
     if (existsSync(path.join(dir, HYMNALS))) zip.file(HYMNALS, await fs.readFile(path.join(dir, HYMNALS)), { compression: 'STORE' });
+    if (existsSync(path.join(dir, TAGS))) zip.file(TAGS, await fs.readFile(path.join(dir, TAGS)), { compression: 'STORE' });
     await writeAtomic(result.filePath, await zip.generateAsync({ type: 'nodebuffer' }));
     return { path: result.filePath, count };
   });
@@ -221,6 +236,13 @@ function register(getWindow, handle) {
         hymnals = await mergeHymnalsInto(libraryDir(), parseHymnals(await numbers.entry.async('string')));
       } catch { rejected.push({ name: HYMNALS, reason: 'it is damaged' }); }
     }
+    const tags = entries.find((e) => !e.dir && String(e.name).split(/[/\\]/).pop() === TAGS);
+    if (tags) {
+      try {
+        if (tags.size > LIMITS.tagBytes) throw new Error('too large');
+        await store.mergeTagsInto(libraryDir(), parseTags(await tags.entry.async('string')));
+      } catch { rejected.push({ name: TAGS, reason: 'it is damaged' }); }
+    }
     return { ...merged, hymnals, rejected: rejected.slice(0, 20), rejectedCount: rejected.length };
   });
 
@@ -249,6 +271,7 @@ function register(getWindow, handle) {
     // kept (see songStore.mergeInto). The previous folder is left untouched.
     const merged = await store.migrateLibrary(previous, target);
     try { await mergeHymnalsInto(target, await readHymnalsIn(previous)); } catch { /* a damaged numbers file stays behind */ }
+    try { await store.mergeTagsInto(target, await store.readTagsIn(previous)); } catch { /* likewise */ }
     writeSettings({ libraryDir: target });
     return { ...info(), ...merged, previous };
   });

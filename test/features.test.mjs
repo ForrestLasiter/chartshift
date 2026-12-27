@@ -8,7 +8,7 @@ import { INK_STYLES, inkPiece, simplify } from '../src/lib/ink.js';
 import { validateSong } from '../src/lib/songSchema.js';
 import { beatsPerBar, clampTempo, flatten, songParts, tempoFromTaps, trimmed } from '../src/lib/perform.js';
 import { wordsOnly } from '../src/lib/songtext.js';
-import { describeSong, searchSongs, setlistText, sortSongs } from '../src/lib/songInfo.js';
+import { allTags, describeSong, searchSongs, setlistText, sortSongs } from '../src/lib/songInfo.js';
 import { getPref } from '../src/lib/prefs.js';
 import { findOnPages, pageWords, replaceInSong } from '../src/lib/pageWords.js';
 
@@ -152,4 +152,10 @@ test('a setlist as text gives the order, the keys it is played in and the notes'
   const infos = new Map([['A', { key: 'G' }], ['B', { key: 'Em' }]]);
   assert.equal(setlistText({ name: 'Sunday', songs: ['A', 'B', 'C'], extras: [{ shift: 2, note: 'softly' }, { shift: -5, note: '' }, null] }, infos), 'Sunday\n\n1. A (A) - softly\n2. B (Bm)\n3. C');
   assert.equal(setlistText({ name: 'S', songs: ['A'] }), 'S\n\n1. A');
+});
+
+test('tags are counted, and searching finds them', () => {
+  const songs = [{ name: 'Silent Night', tags: ['Christmas', 'slow'] }, { name: 'Joy', tags: ['Christmas'] }, { name: 'Plain' }];
+  assert.deepEqual(allTags(songs), [['Christmas', 2], ['slow', 1]]);
+  assert.deepEqual(searchSongs(songs, new Map(), 'christmas').map((r) => r.song.name), ['Silent Night', 'Joy']);
 });

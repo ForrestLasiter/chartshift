@@ -15,7 +15,7 @@ const fsp = require('fs/promises');
 const { constants } = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { SONG_EXT, SETLIST_EXT, LIMITS, safeName, decideWrite, copyName, parseHymnals } = require('./safety.cjs');
+const { SONG_EXT, SETLIST_EXT, LIMITS, safeName, decideWrite, copyName, parseHymnals, parseTags, cleanTags, createSerialQueue } = require('./safety.cjs');
 
 // A file's version is a hash of its bytes: unlike a timestamp it cannot be
 // fooled by a sync app touching the file, and it matches across PCs.
@@ -244,6 +244,44 @@ async function recoverOrphans(dir, { now = () => new Date(), minAgeMs = 120000 }
   return recovered;
 }
 
+// Song tags (Christmas, Communion…), kept beside the songs so a synced library
+// shares them. Changes run one at a time, and never over a file that could
+// not be read.
+const TAGS = 'Song tags.json';
+const tagQueue = createSerialQueue();
+
+async function readTagsIn(dir) {
+  const text = await readIfExists(path.join(dir, TAGS));
+  return text ? parseTags(text.toString('utf8')) : {};
+}
+
+const changeTags = (dir, change) => tagQueue(async () => {
+  const tags = new Map(Object.entries(await readTagsIn(dir)));
+  const result = change(tags);
+  const songs = Object.fromEntries([...tags].filter(([, list]) => list.length).sort(([a], [b]) => a.localeCompare(b)));
+  await writeAtomic(path.join(dir, TAGS), Buffer.from(JSON.stringify({ songs }, null, 1)));
+  return result;
+});
+
+/** Sets one song's tags, spelling each like the same tag on other songs. */
+const setTagsIn = (dir, name, wanted) => changeTags(dir, (tags) => {
+  const spelled = new Map([...tags].filter(([song]) => song !== name).flatMap(([, list]) => list).map((tag) => [tag.toLowerCase(), tag]));
+  const list = cleanTags(wanted).map((tag) => spelled.get(tag.toLowerCase()) || tag);
+  tags.set(name, list);
+  return list;
+});
+
+const renameTagsIn = async (dir, from, to) => {
+  if (!(await readTagsIn(dir))[from]) return;
+  await changeTags(dir, (tags) => { tags.set(to, tags.get(from) || []); tags.delete(from); });
+};
+
+/** Adds the tags of an imported or moved library to a folder's own. */
+async function mergeTagsInto(dir, incoming) {
+  if (!Object.keys(incoming).length) return;
+  await changeTags(dir, (tags) => { for (const [name, list] of Object.entries(incoming)) tags.set(name, cleanTags([...(tags.get(name) || []), ...list])); });
+}
+
 // The church's hymnals and their song numbers, kept beside the songs.
 const HYMNALS = 'Hymnal numbers.json';
 
@@ -276,6 +314,7 @@ async function mergeHymnalsInto(dir, incoming) {
 
 module.exports = {
   HYMNALS, readHymnalsIn, mergeHymnalsInto,
+  TAGS, readTagsIn, setTagsIn, renameTagsIn, mergeTagsInto,
   versionOf, isLibraryFile, readIfExists, placeExclusive, writeNew, writeAtomic, placeUnique, renameExclusive,
   writeSong, mergeInto, migrateLibrary, recoverOrphans,
 };

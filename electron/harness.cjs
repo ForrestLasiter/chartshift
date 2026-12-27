@@ -574,6 +574,17 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       r.setlist = (await window.chartshift.library.list()).setlists.find((s) => s.name === 'Newer set');
       press('Library'); await sleep(500);
       r.songKey = await until(() => { const row = [...document.querySelectorAll('.list.songs li')].find((li) => li.textContent.includes('Newer check')); return row && row.querySelector('.key-tag') && row.querySelector('.key-tag').lastChild.textContent; });
+      // Tags: typed on a song, shown beside it, and used to filter the list.
+      press('More for Newer check', dialog()); await sleep(150); press('Tags…'); await sleep(150);
+      type(dialog().querySelector('input[name=tags]'), 'Christmas, slow , christmas'); await sleep(80);
+      dialog().querySelector('input[name=tags]').form.requestSubmit();
+      await until(() => dialog().querySelector('.tag')); await sleep(150);
+      const songNames = () => [...document.querySelectorAll('.list.songs .name')].map((x) => x.textContent);
+      r.tags = { shown: [...dialog().querySelectorAll('.tag')].map((x) => x.textContent), before: songNames().length };
+      press('Show only Christmas songs', dialog()); await sleep(200);
+      r.tags.filtered = songNames();
+      r.tags.unnamed = unnamed(dialog());
+      press('Show only Christmas songs', dialog()); await sleep(150);
       type(dialog().querySelector('input[type=search]'), 'every shadow starts'); await sleep(200);
       r.foundByWords = [...document.querySelectorAll('.list.songs .name')].map((x) => x.textContent);
       press('Setlists'); await sleep(200);
@@ -581,9 +592,39 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       type(pick, 'Newer set'); await sleep(200);
       r.setlistUnnamed = unnamed(dialog());
       r.shiftShown = dialog().querySelector('.setlist-songs select').selectedOptions[0].textContent;
+      // Next week's setlist from this one; and one whose name is taken, in other capitals.
+      const nameIt = async (button, name) => { press(button, dialog()); await sleep(150); const box = dialog().querySelector('input[name=name]'); type(box, name); await sleep(80); box.form.requestSubmit(); await sleep(500); };
+      const sets = async () => (await window.chartshift.library.list()).setlists;
+      await nameIt('Copy…', 'Next week');
+      await nameIt('Rename…', 'Week after');
+      r.copied = { now: dialog().querySelector('.setlist-songs select') && [...dialog().querySelectorAll('select')][0].value, sets: (await sets()).filter((s) => /Newer set|Next week|Week after/.test(s.name)).map((s) => [s.name, s.songs.length, s.extras && s.extras[0].shift]) };
+      const fresh = dialog().querySelector('form input[type=text]');
+      type(fresh, 'newer SET'); await sleep(80); fresh.form.requestSubmit(); await sleep(500);
+      r.copied.refused = document.querySelector('.modal-status').textContent;
+      r.copied.kept = (await sets()).find((s) => s.name === 'Newer set').songs.length;
+      // A song is added by typing part of its name and pressing Enter.
+      type([...dialog().querySelectorAll('select')][0], 'Week after'); await sleep(200);
+      type(dialog().querySelector('.add-songs input'), 'newer ch'); await sleep(150);
+      r.copied.offered = [...dialog().querySelectorAll('.add-songs li .name')].map((x) => x.textContent);
+      key('Enter', {}, dialog().querySelector('.add-songs input')); await sleep(500);
+      const longer = (await sets()).find((s) => s.name === 'Week after');
+      r.copied.added = [longer.songs, longer.extras[0].shift];
+      type([...dialog().querySelectorAll('select')][0], 'Newer set'); await sleep(200);
       press('Perform', dialog()); await until(() => document.querySelector('dialog.perform[open]')); await sleep(600);
       const stage = document.querySelector('dialog.perform');
       r.perform = { key: stage.querySelector('.perform-key').textContent, note: stage.querySelector('.perform-note').textContent, unnamed: unnamed(stage), drawn: stage.querySelectorAll('.perform-stage canvas').length, title: stage.querySelector('h2').textContent, status: S().status };
+      // A capo changes the shapes on the page, not the key; both come back exactly.
+      const inShapes = () => stage.querySelector('.perform-key').textContent;
+      const pic = () => stage.querySelector('.perform-stage canvas').toDataURL();
+      const capoBox = () => stage.querySelector('select[aria-label="Capo"]');
+      const plainPic = pic();
+      type(capoBox(), '3'); await sleep(400);
+      r.capo = { key: inShapes(), says: capoBox().selectedOptions[0].textContent, changed: pic() !== plainPic };
+      press('Up a half step', stage); await sleep(300); press('Down a half step', stage); await sleep(300);
+      r.capo.stays = capoBox().value;
+      type(capoBox(), '0'); await sleep(400);
+      r.capo.back = pic() === plainPic;
+      stage.querySelector('.perform-stage').focus();
       const where = () => stage.querySelector('.perform-title').textContent;
       const p1 = where(); key('PageDown', {}, document.activeElement); await sleep(300); r.perform.turned = where() !== p1;
       key('d', {}, document.activeElement); await sleep(150); r.perform.night = stage.classList.contains('night');
@@ -902,10 +943,20 @@ const SCENES = [
     document.querySelector('dialog.perform').dispatchEvent(new Event('cancel', { cancelable: true })); await __h.sleep(400);
     await __h.press('More file actions');
     [...document.querySelectorAll('[role=menuitem]')].find((x) => x.textContent.includes('Print the words only')).click(); await __h.sleep(700);`],
+  ['36-tags', `await __h.closeDialog(); await __h.press('Library'); await __h.sleep(500);`],
+  ['37-tags-edit', `[...document.querySelectorAll('dialog[open] button')].find((b) => b.getAttribute('aria-label') === 'More for Amazing Grace').click(); await __h.sleep(150);
+    [...document.querySelectorAll('[role=menuitem]')].find((x) => x.textContent.includes('Tags')).click(); await __h.sleep(200);`],
+  ['38-setlist-copy', `[...document.querySelectorAll('dialog[open] [role=tab]')].find((x) => x.textContent === 'Setlists').click(); await __h.sleep(200);
+    [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Copy…').click(); await __h.sleep(150);`],
+  ['38b-setlist-add', `[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Cancel').click(); await __h.sleep(150);`],
+  ['39-perform-capo', `await __h.closeDialog(); await __h.press('Perform'); await __h.sleep(500); __h.type(document.querySelector('dialog.perform select[aria-label="Capo"]'), '2'); await __h.sleep(300);`],
 ];
 
 function runShots(win, { folder }) {
-  const sizes = [[1280, 800, 1], [1440, 900, 1], [900, 600, 1], [1280, 800, 1.25], [1280, 800, 1.5]];
+  // CHARTSHIFT_SHOT_SIZES="1280x800@100,900x600@100" takes only those, for a quick look.
+  const only = (process.env.CHARTSHIFT_SHOT_SIZES || '').split(',').filter(Boolean);
+  const sizes = [[1280, 800, 1], [1440, 900, 1], [900, 600, 1], [1280, 800, 1.25], [1280, 800, 1.5]]
+    .filter(([w, h, z]) => !only.length || only.includes(`${w}x${h}@${z * 100}`));
   whenSampleOpens(win, async () => {
     const page = (code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
     const failures = [];
@@ -931,7 +982,8 @@ function runShots(win, { folder }) {
         await __h.idle();
       }
       await lib.saveSetlist('Sunday 12 October', ['Amazing Grace', 'Holy Holy Holy', 'Come Thou Fount'], [{ shift: 2, note: 'Start softly' }, null, { shift: 0, note: 'Repeat verse 3' }]);
-      await lib.saveSetlist('Wednesday rehearsal', ['Be Thou My Vision']);`);
+      await lib.saveSetlist('Wednesday rehearsal', ['Be Thou My Vision']);
+      await lib.setTags('Amazing Grace', ['Communion', 'slow']); await lib.setTags('Holy Holy Holy', ['Opening']); await lib.setTags('Come Thou Fount', ['Opening', 'Thanksgiving']);`);
     for (const [width, height, zoom] of sizes) {
       const dir = path.join(folder, `${width}x${height}${zoom === 1 ? '' : `@${Math.round(zoom * 100)}`}`);
       await fs.mkdir(dir, { recursive: true });
