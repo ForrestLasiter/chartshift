@@ -64,6 +64,31 @@ export function tempoFromTaps(taps) {
 /** Autoscroll speed (1 to 10) in pixels a second. */
 export const scrollSpeed = (level) => 6 * 1.36 ** (level - 1);
 
+/**
+ * How each song was last played on this PC: { name: { tempo, simple, capos: { G: 2 } } }.
+ * A capo belongs to the key it was chosen in, as another key wants another fret.
+ * `patch` is { tempo } | { simple } | { capo, key }. Returns the new record.
+ */
+export function rememberSetup(all, name, { capo, key, ...patch }) {
+  const old = Object.hasOwn(all, name) ? all[name] : {};
+  const next = { ...old, ...patch };
+  if (key) {
+    const { [key]: _, ...others } = old.capos || {};
+    next.capos = capo ? { ...others, [key]: capo } : others;
+  }
+  if (!next.simple) delete next.simple;
+  if (!next.capos || !Object.keys(next.capos).length) delete next.capos;
+  const rest = Object.fromEntries(Object.entries(all).filter(([n]) => n !== name));
+  return Object.keys(next).length ? { ...rest, [name]: next } : rest;
+}
+
+/** What was remembered for a song in a key, made safe: { tempo | null, simple, capo }. */
+export function recallSetup(all, name, key) {
+  const kept = (name && Object.hasOwn(all, name) && all[name]) || {};
+  const capo = key && Number.isInteger(kept.capos?.[key]) && kept.capos[key] >= 1 && kept.capos[key] <= 9 ? kept.capos[key] : 0;
+  return { tempo: Number.isFinite(kept.tempo) ? clampTempo(kept.tempo) : null, simple: kept.simple === true, capo };
+}
+
 /** The part of a page worth showing when margins are trimmed: its content and a little air. */
 export function trimmed(page, bounds, air = 14) {
   if (!bounds) return { x: 0, y: 0, w: page.w, h: page.h };

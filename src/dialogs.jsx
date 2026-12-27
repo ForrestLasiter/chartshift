@@ -266,7 +266,7 @@ function AddSongs({ songs, infos, starred, setlist, onAdd, onAddItem }) {
   );
 }
 
-export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, onPerform, onAddFiles, notify }) {
+export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, onSetlistPrint, onOrderPrint, onPerform, onAddFiles, notify }) {
   const [tab, setTab] = useState('songs');
   const [infos, setInfos] = useState(() => new Map());
   const [sort, setSort] = useState(() => getPref('librarySort', 'name'));
@@ -311,7 +311,7 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
   });
   const rename = guard(async (from, to) => {
     setRenaming(null);
-    if (to && to !== from) { const renamed = await library.rename(from, to); if (starred.has(from)) star(new Set([...starred].map((n) => (n === from ? renamed : n)))); onRenamed?.(from, renamed); say(`Renamed to “${renamed}”.`); }
+    if (to && to !== from) { const renamed = await library.rename(from, to); const setups = getPref('performSetups', {}); if (Object.hasOwn(setups, from)) { const { [from]: kept, ...rest } = setups; setPref('performSetups', { ...rest, [renamed]: kept }); } if (starred.has(from)) star(new Set([...starred].map((n) => (n === from ? renamed : n)))); onRenamed?.(from, renamed); say(`Renamed to “${renamed}”.`); }
   });
   const saveTags = guard(async (name, text) => {
     setTagging(null);
@@ -477,6 +477,7 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                   <span className="grow" />
                   <button type="button" className="btn outline" disabled={!setlist.songs.length} title="Copy the order, keys and notes, to paste into a message" onClick={async () => { await writeClipboardText(setlistText(setlist, infos)); say(`Copied “${setlist.name}” as text. Paste it into a message.`); }}><Icon name="copy" />Copy as text</button>
                   <button type="button" className="btn outline" disabled={!songsIn(setlist).some((n) => known.has(n))} onClick={() => onSetlistPrint(setlist)}><Icon name="print" />Print setlist</button>
+                  <button type="button" className="btn outline" disabled={!setlist.songs.length} title="A sheet with the order, keys, times and notes, to hand out" onClick={() => onOrderPrint(setlist, setlistText(setlist, infos))}><Icon name="list" />Print the order</button>
                   <button type="button" className="btn outline" disabled={!songsIn(setlist).some((n) => known.has(n))} onClick={() => onSetlistPdf(setlist)}><Icon name="pdf" />Save as one PDF</button>
                   <button type="button" className="btn primary" disabled={!songsIn(setlist).some((n) => known.has(n))} onClick={() => onPerform(setlist)}><Icon name="play" />Perform</button>
                 </div>

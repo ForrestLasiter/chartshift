@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { createEditor } from './editor/store.js';
 import { boundsOf, renderPageCanvas } from './lib/render.js';
 import { keyName } from './lib/chords.js';
-import { beatsPerBar, clampTempo, flatten, scrollSpeed, songParts, tempoFromTaps, trimmed } from './lib/perform.js';
+import { beatsPerBar, clampTempo, flatten, recallSetup, rememberSetup, scrollSpeed, songParts, tempoFromTaps, trimmed } from './lib/perform.js';
 import { getPref, setPref } from './lib/prefs.js';
 import { present } from './lib/platform.js';
 import { Icon } from './icons.jsx';
@@ -76,17 +76,30 @@ function useMetronome({ running, tempo, beats, sound }) {
   return beat;
 }
 
-/** songs: [{ name, pages, atlases, ids, write }]; title is the setlist's name, if it is one. */
+// How this PC last played a song (tempo, capo, simpler chords) is kept under its library name.
+const SETUPS = 'performSetups';
+
+/** songs: [{ name, saved, pages, atlases, ids, write }], `saved` being its name in the library; title is the setlist's name, if it is one. */
 export function PerformView({ title, songs, start = 0, onClose }) {
   const dialog = useRef(null);
   const stage = useRef(null);
   const [, redraw] = useReducer((n) => n + 1, 0);
   // Each song gets its own editor, so changing key here never reaches the saved song.
-  const editors = useMemo(() => songs.map((song) => {
-    const ed = createEditor();
-    ed.setDoc({ ...song, ids: { ...song.ids }, status: '' });
-    return ed;
-  }), [songs]);
+  // The key is the one the song was opened in, before any capo.
+  const { editors, homeKeys, setups } = useMemo(() => {
+    const made = songs.map((song) => {
+      const ed = createEditor();
+      ed.setDoc({ ...song, ids: { ...song.ids }, status: '' });
+      const home = ed.songKey();
+      const setup = recallSetup(getPref(SETUPS, {}), song.saved, home && keyName(home));
+      if (song.write?.meta.capo) setup.capo = 0;
+      if (setup.capo) ed.capo(setup.capo);
+      if (setup.simple) ed.simplify();
+      return { ed, home, setup };
+    });
+    return { editors: made.map((m) => m.ed), homeKeys: made.map((m) => m.home), setups: made.map((m) => m.setup) };
+  }, [songs]);
+  const startWith = (what) => () => Object.fromEntries(setups.map((s, i) => [i, s[what]]).filter(([, v]) => v));
   useEffect(() => { const off = editors.map((ed) => ed.subscribe(redraw)); return () => off.forEach((fn) => fn()); }, [editors]);
 
   const sheets = flatten(editors.map((ed) => ed.getState().pages.length));
@@ -100,10 +113,10 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const [mark, setMark] = useState(null);
   const [beating, setBeating] = useState(false);
   const [sound, setSound] = useState(() => getPref('performClick', false));
-  const [tempos, setTempos] = useState({});
+  const [tempos, setTempos] = useState(startWith('tempo'));
   const [shifts, setShifts] = useState({});
-  const [capos, setCapos] = useState({});
-  const [simples, setSimples] = useState({}); // the songs shown with plain chords
+  const [capos, setCapos] = useState(startWith('capo'));
+  const [simples, setSimples] = useState(startWith('simple')); // the songs shown with plain chords
   const [box, setBox] = useState(null);
   const [awake, setAwake] = useState(true);
   const taps = useRef([]);
@@ -117,7 +130,6 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const beat = useMetronome({ running: beating, tempo, beats, sound });
   const shift = shifts[song] || 0, capo = capos[song] || 0, simple = !!simples[song];
   // The key the band is in. With a capo on, the page shows the shapes to play instead.
-  const homeKeys = useMemo(() => editors.map((e) => e.songKey()), [editors]);
   const key = homeKeys[song] && { ...homeKeys[song], index: (homeKeys[song].index + shift + 24) % 12 };
   const shapes = (fret) => keyName({ ...key, index: (key.index - fret + 12) % 12 });
   const parts = useMemo(() => songParts(st.pages), [st.pages]);
@@ -194,11 +206,14 @@ export function PerformView({ title, songs, start = 0, onClose }) {
   const toggleScroll = () => { if (layout !== 'scroll') chooseLayout('scroll'); setScrolling(!scrolling); };
   const changeSpeed = (d) => { const next = Math.max(1, Math.min(10, speed + d)); setSpeed(next); setPref('performSpeed', next); };
   const toggle = (value, set, pref) => () => { set(!value); if (pref) setPref(pref, !value); };
-  const setTempo = (n) => setTempos({ ...tempos, [song]: clampTempo(n) });
+  const remember = (patch) => { if (songs[song].saved) setPref(SETUPS, rememberSetup(getPref(SETUPS, {}), songs[song].saved, patch)); };
+  const setTempo = (n) => { setTempos({ ...tempos, [song]: clampTempo(n) }); remember({ tempo: clampTempo(n) }); };
   const tap = () => { taps.current = [...taps.current.slice(-12), performance.now()]; const found = tempoFromTaps(taps.current); if (found) setTempo(found); };
   // Always worked out from the song as it was opened, so nothing drifts.
   const play = (nextShift, nextCapo, nextSimple = simple) => {
     if (!key) return;
+    if (nextCapo !== capo) remember({ capo: nextCapo, key: keyName(key) });
+    if (nextSimple !== simple) remember({ simple: nextSimple });
     ed.setDoc({ ...songs[song], ids: { ...songs[song].ids }, status: '' });
     if (nextShift) ed.transpose(nextShift);
     if (nextCapo) ed.capo(nextCapo);
@@ -275,7 +290,7 @@ export function PerformView({ title, songs, start = 0, onClose }) {
           <span className="perform-key" aria-live="polite" title="Changed here only: the saved song keeps its key">{key ? keyName(key) : '–'}{shift ? <small> ({shift > 0 ? '+' : ''}{shift})</small> : null}</span>
           <IconButton icon="plus" label="Up a half step" hint="Up a half step (+)" disabled={!key} onClick={() => transpose(1)} />
           {key && !songs[song].write?.meta.capo && (
-            <select value={capo} aria-label="Capo" title="Shows the shapes to play with a capo on; the key stays the same" onChange={(e) => play(shift, Number(e.target.value))}>
+            <select value={capo} aria-label="Capo" title="Shows the shapes to play with a capo on; the key stays the same. Remembered on this PC." onChange={(e) => play(shift, Number(e.target.value))}>
               <option value={0}>No capo</option>
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((fret) => <option key={fret} value={fret}>Capo {fret}: {shapes(fret)} shapes</option>)}
             </select>

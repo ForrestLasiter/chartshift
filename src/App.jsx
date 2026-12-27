@@ -27,13 +27,15 @@ import { pastedSongText } from './lib/pasteText.js';
 import { joinChordPro, splitChordPro, wordsOnly } from './lib/songtext.js';
 import { layoutWritten, newWrite } from './editor/writing.js';
 import { renderPageCanvas } from './lib/render.js';
-import { FONTS } from './lib/text.js';
+import { FONTS, measureText } from './lib/text.js';
+import { enlarge } from './lib/layout.js';
 import { KEY_CHOICES, keyName } from './lib/chords.js';
 import { createRecoveryQueue } from './lib/recoveryQueue.js';
 import { needsReading } from './lib/textlayer.js';
 import { planPrint } from './lib/printPlan.js';
 import { LIMITS } from './lib/songSchema.js';
 import * as platform from './lib/platform.js';
+import { setlistLength } from './lib/songInfo.js';
 
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3];
 const AUTOSAVE_MS = 15000;
@@ -366,7 +368,7 @@ export function App() {
   const performSong = useCallback(() => {
     if (editor.getState().editing) editor.endEdit();
     const st = editor.getState();
-    if (st.pages) setPerform({ title: '', songs: [{ name: st.name, pages: st.pages, atlases: editor.atlases, ids: editor.ids, write: st.write }] });
+    if (st.pages) setPerform({ title: '', songs: [{ name: st.name, saved: st.savedAs, pages: st.pages, atlases: editor.atlases, ids: editor.ids, write: st.write }] });
   }, [editor]);
 
   const print = useCallback(() => {
@@ -613,7 +615,7 @@ export function App() {
       if (!(await platform.library.exists(name))) { missing.push(name); continue; }
       progress(`Loading ${name}…`);
       try {
-        songs.push({ name, note: extra?.note || '', ...inKey(await loadProject((await platform.library.read(name)).data), extra?.shift || 0) });
+        songs.push({ name, saved: name, note: extra?.note || '', ...inKey(await loadProject((await platform.library.read(name)).data), extra?.shift || 0) });
       } catch (error) {
         throw new Error(`“${name}” could not be read. ${error.message}`);
       }
@@ -639,6 +641,17 @@ export function App() {
     await run('Building setlist…', async (progress) => { songs = await loadSetlist(setlist, progress); });
     if (songs?.length) requestPrint(songs, `Setlist “${setlist.name}”`);
   }, [run, loadSetlist, requestPrint]);
+
+  // The running order by itself, on one page. (Square brackets would be read as chords.)
+  const orderPrint = useCallback((setlist, text) => {
+    const [, , ...lines] = text.replace(/\[/g, '(').replace(/\]/g, ')').split('\n');
+    const ids = { piece: 1, group: 1, page: 1 };
+    const small = layoutWritten(newWrite({ title: setlist.name, artist: setlistLength(setlist) }, lines.join('\n\n')), ids);
+    // Big enough to read from a music stand, unless that would take another sheet.
+    const big = enlarge(small, 1.5, measureText, () => ids.page++);
+    const pages = big && big.pages.length === small.length ? big.pages : small;
+    requestPrint([{ pages, atlases: [] }], `Running order for “${setlist.name}”`);
+  }, [requestPrint]);
 
   // Files dropped on the window open like any other.
   useEffect(() => {
@@ -1017,6 +1030,7 @@ export function App() {
           onRenamed={(from, to) => { if (editor.getState().savedAs === from) editor.set({ savedAs: to, name: to }); }}
           onSetlistPdf={(s) => { setDialog(null); setlistPdf(s); }}
           onSetlistPrint={(s) => { setDialog(null); setlistPrint(s); }}
+          onOrderPrint={(s, text) => orderPrint(s, text)}
           onPerform={(s) => { setDialog(null); performSetlist(s); }}
           onAddFiles={async () => { const files = await platform.pickFiles(); return files.length ? addToLibrary(files) : ''; }}
           notify={(status) => editor.set({ status })} />

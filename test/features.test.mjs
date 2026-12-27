@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { followers } from '../src/editor/quick.js';
 import { INK_STYLES, inkPiece, simplify } from '../src/lib/ink.js';
 import { validateSong } from '../src/lib/songSchema.js';
-import { beatsPerBar, clampTempo, flatten, songParts, tempoFromTaps, trimmed } from '../src/lib/perform.js';
+import { beatsPerBar, clampTempo, flatten, recallSetup, rememberSetup, songParts, tempoFromTaps, trimmed } from '../src/lib/perform.js';
 import { wordsOnly } from '../src/lib/songtext.js';
 import { allTags, describeSong, searchSongs, setlistLength, setlistText, songsIn, sortSongs } from '../src/lib/songInfo.js';
 import { getPref } from '../src/lib/prefs.js';
@@ -164,6 +164,19 @@ test('a setlist can hold parts of the service that are not songs, and times', ()
   assert.equal(setlistLength({ songs: ['A'] }), '1 song');
   assert.equal(setlistLength({ songs: ['A'], extras: [{ minutes: 60 }] }), '1 song · about 1 hour');
   assert.equal(setlistText(set, new Map([['Prayer', { key: 'G' }], ['A', { key: 'G' }]])), 'S\n\n1. Prayer, 5 min\n2. A (G)\n3. B, 58 min\n4. C');
+});
+
+test('Perform mode remembers how a song was played', () => {
+  let all = rememberSetup({}, 'A', { tempo: 72 });
+  all = rememberSetup(all, 'A', { capo: 2, key: 'G' });
+  all = rememberSetup(all, 'A', { capo: 3, key: 'Bb' });
+  all = rememberSetup(all, 'A', { simple: true });
+  assert.deepEqual(recallSetup(all, 'A', 'G'), { tempo: 72, simple: true, capo: 2 });
+  assert.equal(recallSetup(all, 'A', 'D').capo, 0, 'another key wants another capo');
+  assert.deepEqual(recallSetup(all, 'constructor', 'G'), { tempo: null, simple: false, capo: 0 });
+  assert.deepEqual(recallSetup({ A: { tempo: 'x', capos: { G: 99 } } }, 'A', 'G'), { tempo: null, simple: false, capo: 0 });
+  const once = rememberSetup({}, 'B', { capo: 1, key: 'G' });
+  assert.deepEqual(rememberSetup(once, 'B', { capo: 0, key: 'G' }), {}, 'nothing left to remember');
 });
 
 test('chords are brought down to the plain chord underneath', () => {

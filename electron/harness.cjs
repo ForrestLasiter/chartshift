@@ -623,7 +623,24 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       const service2 = document.querySelector('dialog.perform');
       key('End', {}, service2.querySelector('.perform-stage')); await sleep(400);
       r.service.card = [service2.querySelector('h2').textContent, service2.querySelectorAll('.perform-stage canvas').length, service2.querySelector('.perform-key').textContent];
+      // Capo, tempo and plain chords are there again the next time, on this PC.
+      key('Home', {}, service2.querySelector('.perform-stage')); await sleep(300);
+      type(service2.querySelector('select[aria-label="Capo"]'), '1'); await sleep(300);
+      type(service2.querySelector('input[type=number]'), '72'); await sleep(200);
       service2.dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(400);
+      const again = async () => { press('Library'); await sleep(500); press('Setlists'); await sleep(200); type([...dialog().querySelectorAll('select')][0], 'Week after'); await sleep(200); press('Perform', dialog()); await until(() => document.querySelector('dialog.perform[open]')); await sleep(500); return document.querySelector('dialog.perform'); };
+      const third = await again();
+      const capoNow = () => third.querySelector('select[aria-label="Capo"]').value;
+      r.kept = { capo: capoNow(), tempo: third.querySelector('input[type=number]').value, key: third.querySelector('.perform-key').textContent };
+      key('n', {}, third.querySelector('.perform-stage')); await sleep(300);
+      r.kept.otherKey = [third.querySelector('.perform-key').textContent, capoNow()];
+      key('Home', {}, third.querySelector('.perform-stage')); await sleep(300);
+      type(third.querySelector('select[aria-label="Capo"]'), '0'); await sleep(300);
+      third.dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(400);
+      press('Library'); await sleep(500); press('Setlists'); await sleep(200); type([...dialog().querySelectorAll('select')][0], 'Week after'); await sleep(200);
+      press('Print the order', dialog()); await sleep(700);
+      r.service.order = [document.querySelector('dialog[open] h2').textContent, document.querySelectorAll('dialog[open] canvas').length];
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(300);
       press('Library'); await sleep(500); press('Setlists'); await sleep(200);
       type([...dialog().querySelectorAll('select')][0], 'Newer set'); await sleep(200);
       press('Perform', dialog()); await until(() => document.querySelector('dialog.perform[open]')); await sleep(600);
@@ -1017,6 +1034,7 @@ const SCENES = [
   ['43-service-card', `await __h.press('Perform', document.querySelector('dialog[open]')); await __h.sleep(700); const s = document.querySelector('dialog.perform .perform-stage'); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); await __h.sleep(100); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); await __h.sleep(500);`],
   ['44-shapes-dark', `document.querySelector('dialog.perform').dispatchEvent(new Event('cancel', { cancelable: true })); await __h.sleep(400); await __h.press('Chords'); await __h.press('Chord shapes…'); await __h.sleep(300);`],
   ['45-tags-dark', `await __h.closeDialog(); await __h.press('Library'); await __h.sleep(400);`],
+  ['45b-order', `await __h.press('Setlists'); __h.type([...document.querySelectorAll('dialog[open] select')][0], 'Sunday 19 October'); await __h.sleep(200); await __h.press('Print the order', document.querySelector('dialog[open]')); await __h.sleep(600);`],
   ['46-light-again', `await __h.closeDialog(); document.documentElement.dataset.theme = 'light';`],
 ];
 

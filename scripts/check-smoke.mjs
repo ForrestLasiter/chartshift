@@ -272,6 +272,10 @@ const checks = {
     assert.equal(service.unnamed, 0);
     assert.match(service.text, /^Week after\n\n1\. Newer check \(Bb\), 5 min - Softly\n2\. Not there\n3\. Newer check \(Ab\)\n4\. Newer check$/);
     assert.deepEqual(service.card, ['Newer check', 1, '–']);
+    assert.deepEqual(service.order, ['Print preview', 1]);
+  },
+  'Perform mode remembers the capo and tempo, each key having its own capo': () => {
+    assert.deepEqual(report.newer.kept, { capo: '1', tempo: '72', key: 'Bb', otherKey: ['Ab', '0'] });
   },
   'finger shapes are drawn, and chords are made plain and brought back': () => {
     const { shapes, simple } = report.newer;
