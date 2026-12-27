@@ -615,3 +615,16 @@ button.brand:hover { background: var(--surface-3); }
 .find-news:empty { display: none; }
 .find-news { margin: 0; color: var(--text-2); }
 
+
+/* --- Running order and chord shapes ---------------------------------------- */
+.setlist-songs .item-name { display: flex; align-items: center; gap: 6px; font-style: italic; }
+.setlist-songs .item-name input { flex: 1; min-width: 90px; }
+.setlist-songs .minutes { display: flex; align-items: center; gap: 4px; flex: none; font-size: 12px; color: var(--text-2); }
+.setlist-songs .minutes input { width: 52px; }
+.setlist-length { margin: 0; color: var(--text-2); }
+.chord-shapes { display: flex; flex-direction: column; gap: var(--s3); }
+.chord-shapes ul { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.chord-shapes li { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; color: #3d4554; font-size: 11px; }
+.perform-list .check { margin: 0 6px 10px; }
+.perform-list .chord-shapes { margin: 0 6px; }
+.perform-stage.card { align-items: center; }

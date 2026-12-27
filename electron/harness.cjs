@@ -2,7 +2,7 @@
 //   CHARTSHIFT_SMOKE=<png path>  run the smoke checks and print a JSON report
 //   CHARTSHIFT_SHOTS=<folder>    capture screenshots of the main screens
 // Both drive the real app against throwaway folders (see main.cjs).
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog: systemDialog } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 
@@ -609,6 +609,22 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       key('Enter', {}, dialog().querySelector('.add-songs input')); await sleep(500);
       const longer = (await sets()).find((s) => s.name === 'Week after');
       r.copied.added = [longer.songs, longer.extras[0].shift];
+      // The rest of the service: an item that is not a song, how long things take, and the order as text.
+      press('Add item', dialog()); await sleep(150); press('Prayer'); await sleep(500);
+      const itemName = dialog().querySelector('.setlist-songs .item-name input');
+      type(itemName, 'Newer check'); itemName.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); await sleep(500);
+      const minutes = dialog().querySelector('.setlist-songs .minutes input');
+      type(minutes, '5'); minutes.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); await sleep(500);
+      const service = (await sets()).find((s) => s.name === 'Week after');
+      r.service = { item: [service.songs[3], service.extras[3]], minutes: service.extras[0].minutes, length: dialog().querySelector('.setlist-length').textContent, unnamed: unnamed(dialog()) };
+      press('Copy as text', dialog()); await sleep(300);
+      r.service.text = await window.chartshift.readClipboardText();
+      press('Perform', dialog()); await until(() => document.querySelector('dialog.perform[open]')); await sleep(500);
+      const service2 = document.querySelector('dialog.perform');
+      key('End', {}, service2.querySelector('.perform-stage')); await sleep(400);
+      r.service.card = [service2.querySelector('h2').textContent, service2.querySelectorAll('.perform-stage canvas').length, service2.querySelector('.perform-key').textContent];
+      service2.dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(400);
+      press('Library'); await sleep(500); press('Setlists'); await sleep(200);
       type([...dialog().querySelectorAll('select')][0], 'Newer set'); await sleep(200);
       press('Perform', dialog()); await until(() => document.querySelector('dialog.perform[open]')); await sleep(600);
       const stage = document.querySelector('dialog.perform');
@@ -624,6 +640,10 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       r.capo.stays = capoBox().value;
       type(capoBox(), '0'); await sleep(400);
       r.capo.back = pic() === plainPic;
+      // Finger shapes for the chords, and plain chords on the page and back.
+      press('Chords', stage); await sleep(250);
+      r.shapes = { drawn: stage.querySelectorAll('.chord-shapes canvas').length, first: stage.querySelector('.chord-shapes canvas').getAttribute('aria-label'), unnamed: unnamed(stage) };
+      press('Chords', stage); await sleep(150);
       stage.querySelector('.perform-stage').focus();
       const where = () => stage.querySelector('.perform-title').textContent;
       const p1 = where(); key('PageDown', {}, document.activeElement); await sleep(300); r.perform.turned = where() !== p1;
@@ -669,6 +689,23 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
       await window.__openFile('Again.pdf', pdf); await idle();
       r.pdfChords = [chordsBefore.join(' '), __editor.chordList().map((c) => c.text).join(' ')];
       r.pdfWords = [...new Set(S().pages[0].pieces.filter((p) => p.t).map((p) => p.t))].slice(0, 12);
+      // Plain chords, on a typed song and on a chart; and the words alone, copied.
+      __editor.startWriting({ meta: { title: 'Fancy', artist: '', key: 'C', tempo: '', time: '', capo: '' }, text: 'Verse 1' + String.fromCharCode(10) + '[Cmaj7]Hello [Am7]there [G/B]my [Bdim]friend', diagrams: null, columns: 1, drafts: [] }, {}); await idle();
+      __editor.simplify(); await sleep(100);
+      r.simple = { typed: S().write.text.split(String.fromCharCode(10))[1] };
+      __editor.undo(); await sleep(100);
+      r.simple.undone = S().write.text.split(String.fromCharCode(10))[1];
+      press('More file actions'); await sleep(200); press('Copy the words only'); await sleep(300);
+      r.simple.words = await window.chartshift.readClipboardText();
+      __editor.set({ dirty: false });
+      await window.__openFile('Again.pdf', pdf); await idle();
+      const firstChord = __editor.chordList()[0].text;
+      __editor.changeChords(new Map([[__editor.chordList()[0].key, firstChord + 'maj7']])); await sleep(100);
+      __editor.simplify(); await sleep(100);
+      r.simple.chart = __editor.chordList()[0].text === firstChord;
+      press('Chords'); await sleep(200); press('Chord shapes…'); await until(dialog); await sleep(200);
+      r.simple.dialog = [dialog().querySelectorAll('.chord-shapes canvas').length, __editor.chordNames().length, unnamed(dialog())];
+      dialog().dispatchEvent(new Event('cancel', { cancelable: true })); await sleep(250);
       // A sheet of the words for the singers.
       press('More file actions'); await sleep(200); press('Print the words only…'); await until(dialog); await sleep(400);
       r.wordsSheet = [dialog().querySelector('h2').textContent, dialog().querySelectorAll('canvas, img').length];
@@ -691,6 +728,27 @@ function runSmoke(win, { output, withPrintWindow, preload, pretendVersion, openF
     report.explorer = [await stateNow()];
     openFromExplorer(path.join(process.env.CHARTSHIFT_LIBRARY, 'Newer check.chartshift'));
     report.explorer.push(await stateNow());
+
+    // The whole library out to a zip, back in again, and into another folder: tags and running orders go along.
+    const spare = path.join(process.env.CHARTSHIFT_LIBRARY, '..');
+    const { showSaveDialog, showOpenDialog } = systemDialog;
+    const home = process.env.CHARTSHIFT_LIBRARY, listNow = () => page(`window.chartshift.library.list()`);
+    const looks = (l) => ({ tags: l.songs.find((s) => s.name === 'Newer check')?.tags, item: l.setlists.find((s) => s.name === 'Week after')?.extras?.[3], songs: l.songs.length });
+    systemDialog.showSaveDialog = async () => ({ canceled: false, filePath: path.join(spare, 'all.zip') });
+    await page(`window.chartshift.library.exportAll()`);
+    report.moved = { before: looks(await listNow()) };
+    process.env.CHARTSHIFT_LIBRARY = path.join(spare, 'second');
+    await fs.mkdir(process.env.CHARTSHIFT_LIBRARY, { recursive: true });
+    systemDialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(spare, 'all.zip')] });
+    await page(`window.chartshift.library.importAll()`);
+    report.moved.imported = looks(await listNow());
+    const third = path.join(spare, 'third');
+    systemDialog.showOpenDialog = async () => ({ canceled: false, filePaths: [third] });
+    await page(`window.chartshift.library.setFolder(null)`);
+    process.env.CHARTSHIFT_LIBRARY = third;
+    report.moved.folder = looks(await listNow());
+    process.env.CHARTSHIFT_LIBRARY = home;
+    Object.assign(systemDialog, { showSaveDialog, showOpenDialog });
 
     // Navigation away from the app is refused.
     await page(`location.href = 'https://example.com/'; 0`).catch(() => {});
@@ -950,6 +1008,16 @@ const SCENES = [
     [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Copy…').click(); await __h.sleep(150);`],
   ['38b-setlist-add', `[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Cancel').click(); await __h.sleep(150);`],
   ['39-perform-capo', `await __h.closeDialog(); await __h.press('Perform'); await __h.sleep(500); __h.type(document.querySelector('dialog.perform select[aria-label="Capo"]'), '2'); await __h.sleep(300);`],
+  ['40-perform-chords', `[...document.querySelectorAll('dialog.perform button')].find((b) => b.textContent.trim() === 'Chords').click(); await __h.sleep(300);`],
+  ['41-service', `
+    document.querySelector('dialog.perform').dispatchEvent(new Event('cancel', { cancelable: true })); await __h.sleep(400);
+    await window.chartshift.library.saveSetlist('Sunday 19 October', ['Welcome', 'Amazing Grace', 'Prayer', 'Holy Holy Holy', 'Sermon', 'Come Thou Fount'], [{ item: true, minutes: 3 }, { shift: 2, note: 'Start softly', minutes: 5 }, { item: true, note: 'Led by the elders', minutes: 4 }, { minutes: 4 }, { item: true, minutes: 30 }, null]);
+    await __h.press('Library'); await __h.press('Setlists'); __h.type([...document.querySelectorAll('dialog[open] select')][0], 'Sunday 19 October'); await __h.sleep(300);`],
+  ['42-service-dark', `document.documentElement.dataset.theme = 'dark'; await __h.sleep(200);`],
+  ['43-service-card', `await __h.press('Perform', document.querySelector('dialog[open]')); await __h.sleep(700); const s = document.querySelector('dialog.perform .perform-stage'); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); await __h.sleep(100); s.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); await __h.sleep(500);`],
+  ['44-shapes-dark', `document.querySelector('dialog.perform').dispatchEvent(new Event('cancel', { cancelable: true })); await __h.sleep(400); await __h.press('Chords'); await __h.press('Chord shapes…'); await __h.sleep(300);`],
+  ['45-tags-dark', `await __h.closeDialog(); await __h.press('Library'); await __h.sleep(400);`],
+  ['46-light-again', `await __h.closeDialog(); document.documentElement.dataset.theme = 'light';`],
 ];
 
 function runShots(win, { folder }) {

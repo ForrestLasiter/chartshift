@@ -147,8 +147,10 @@ function register(getWindow, handle) {
     // Keep setlists pointing at the renamed song.
     const { setlists } = await list();
     for (const setlist of setlists) {
-      if (!setlist.songs.includes(from)) continue;
-      const songs = setlist.songs.map((s) => (s === from ? safeName(to) : s));
+      // "Prayer" in the running order is not the song called "Prayer".
+      const isIt = (s, i) => s === from && !setlist.extras?.[i]?.item;
+      if (!setlist.songs.some(isIt)) continue;
+      const songs = setlist.songs.map((s, i) => (isIt(s, i) ? safeName(to) : s));
       await writeAtomic(setlistPath(setlist.name), Buffer.from(formatSetlist(songs, setlist.extras)));
     }
     return safeName(to);

@@ -9,6 +9,7 @@ import { ContextMenu, IconButton, Menu, Segmented, useMedia } from './ui.jsx';
 import { ChordReviewDialog, ConflictDialog, LibraryDialog, NameDialog, NewSongDialog, PrintPreviewDialog, RecoverDialog, UnsavedDialog } from './dialogs.jsx';
 import { HomeView } from './HomeView.jsx';
 import { PerformView } from './PerformView.jsx';
+import { ChordShapesDialog } from './ChordShapes.jsx';
 import { ShortcutsDialog } from './ShortcutsDialog.jsx';
 import { pageMenuItems } from './pageMenu.js';
 import { useCanvasMoves } from './canvasMoves.js';
@@ -598,25 +599,32 @@ export function App() {
   const readText = useCallback(() => findChords('Reading text…'), [findChords]);
   const rescan = useCallback(() => findChords('Rescanning for chords…'), [findChords]);
 
-  const loadSetlist = useCallback(async (setlist, progress) => {
+  // `items`: also the parts of the service that are not songs, each as a card to show.
+  const loadSetlist = useCallback(async (setlist, progress, { items = false } = {}) => {
     const songs = [], missing = [];
     for (const [i, name] of setlist.songs.entries()) {
+      const extra = setlist.extras?.[i];
+      if (extra?.item) {
+        if (!items) continue;
+        const write = newWrite({ title: name, artist: extra.note }), ids = { piece: 1, group: 1, page: 1 };
+        songs.push({ name, item: true, note: '', pages: layoutWritten(write, ids), atlases: [], ids, write });
+        continue;
+      }
       if (!(await platform.library.exists(name))) { missing.push(name); continue; }
       progress(`Loading ${name}…`);
       try {
-        const extra = setlist.extras?.[i];
         songs.push({ name, note: extra?.note || '', ...inKey(await loadProject((await platform.library.read(name)).data), extra?.shift || 0) });
       } catch (error) {
         throw new Error(`“${name}” could not be read. ${error.message}`);
       }
     }
-    if (!songs.length) throw new Error('None of the songs in this setlist are in the library any more.');
+    if (!songs.some((s) => !s.item)) throw new Error('None of the songs in this setlist are in the library any more.');
     if (missing.length) editor.set({ status: `Left out ${plural(missing.length, 'song')} no longer in the library: ${missing.map((m) => `“${m}”`).join(', ')}.` });
     return songs;
   }, [editor]);
 
   const performSetlist = useCallback((setlist) => run('Getting the songs ready…', async (progress) => {
-    const songs = await loadSetlist(setlist, progress);
+    const songs = await loadSetlist(setlist, progress, { items: true });
     setPerform({ title: setlist.name, songs });
   }), [run, loadSetlist]);
 
@@ -995,7 +1003,7 @@ export function App() {
         </main>
         {hasDoc && inspectorOpen && (
           <Inspector editor={editor} state={state} tab={inspectorTab} onTab={setInspectorTab}
-            onReadText={readText} onReview={() => setDialog('review')} onRescan={rescan} onPdf={savePdf} onPrint={print} onChordPro={saveChordPro} onConvert={convertToText} onReadMusic={readSheetMusic} />
+            onReadText={readText} onReview={() => setDialog('review')} onRescan={rescan} onPdf={savePdf} onPrint={print} onChordPro={saveChordPro} onConvert={convertToText} onReadMusic={readSheetMusic} onShapes={() => setDialog('shapes')} />
         )}
       </div>
 
@@ -1025,6 +1033,7 @@ export function App() {
       {dialogType === 'hymns' && <HymnDialog onOpen={openHymn} onClose={() => setDialog(null)} />}
       {dialogType === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
       {dialogType === 'debug' && <DebugDialog editor={editor} onClose={() => setDialog(null)} />}
+      {dialogType === 'shapes' && <ChordShapesDialog names={editor.chordNames()} onClose={() => setDialog(null)} />}
       {dialogType === 'review' && <ChordReviewDialog editor={editor} onClose={() => setDialog(null)} />}
       {dialogType === 'saveName' && (
         <NameDialog title="Save song" label="Song name" initial={state.name || 'Untitled'} action="Save to library"

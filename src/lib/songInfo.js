@@ -47,12 +47,25 @@ async function readInfo(data) {
 /** A setlist as plain text, to paste into a message: the order, keys and notes. */
 export function setlistText({ name, songs, extras }, infos = new Map()) {
   const lines = songs.map((song, i) => {
-    const { shift = 0, note = '' } = extras?.[i] || {};
-    const key = parseKey(infos.get(song)?.key || '');
+    const { shift = 0, note = '', item, minutes } = extras?.[i] || {};
+    const key = item ? null : parseKey(infos.get(song)?.key || '');
     const plays = key ? keyName({ ...key, index: (key.index + shift + 24) % 12 }) : '';
-    return `${i + 1}. ${song}${plays ? ` (${plays})` : ''}${note ? ` - ${note}` : ''}`;
+    return `${i + 1}. ${song}${plays ? ` (${plays})` : ''}${minutes ? `, ${minutes} min` : ''}${note ? ` - ${note}` : ''}`;
   });
   return [name, '', ...lines].join('\n');
+}
+
+/** The names in a setlist that are songs, leaving out Prayer, Sermon and the like. */
+export const songsIn = ({ songs, extras }) => songs.filter((_, i) => !extras?.[i]?.item);
+
+/** "5 songs · about 43 minutes, with 2 not timed": how long a setlist runs. */
+export function setlistLength(setlist) {
+  const count = songsIn(setlist).length;
+  const times = setlist.songs.map((_, i) => setlist.extras?.[i]?.minutes || 0);
+  const total = times.reduce((a, b) => a + b, 0), untimed = times.filter((n) => !n).length;
+  const hours = Math.floor(total / 60), rest = total % 60;
+  const said = [hours && `${hours} hour${hours === 1 ? '' : 's'}`, (rest || !hours) && `${rest} minute${rest === 1 ? '' : 's'}`].filter(Boolean).join(' ');
+  return `${count} song${count === 1 ? '' : 's'}${total ? ` · about ${said}${untimed ? `, with ${untimed} not timed` : ''}` : ''}`;
 }
 
 const idOf = (song) => `${song.name}|${song.modified}|${song.size}`;

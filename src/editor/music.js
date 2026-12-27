@@ -2,7 +2,7 @@
 // marking chords by hand, fit-to-one-page and large print.
 import { boundsOf } from '../lib/render.js';
 import { FONTS, baselineOffset, measureText, sizeForCapHeight } from '../lib/text.js';
-import { isChord, keyFromNames, keyName, noteName, parseChord, prefersFlats, toNashville, transposeChord } from '../lib/chords.js';
+import { bareChord, isChord, keyFromNames, keyName, noteName, parseChord, prefersFlats, simplifyChord, toNashville, transposeChord } from '../lib/chords.js';
 import { applyTokens, rescanChords } from '../lib/textlayer.js';
 import { enlarge, fitToOnePage } from '../lib/layout.js';
 import { mapChords } from '../lib/songtext.js';
@@ -191,6 +191,20 @@ export function installMusic(ed) {
     const key = ed.songKey();
     if (!key) return ed.set({ status: 'No chords found yet.' });
     rewriteChords((text) => toNashville(text, key), (count) => `Changed ${count} chords to Nashville numbers in ${keyName(key)}.`);
+  };
+
+  /** Each chord of the song once, in the order they come. */
+  ed.chordNames = () => [...new Set(ed.chordList().map((c) => bareChord(c.text)).filter(Boolean))];
+
+  /** Plain major and minor chords in place of sevenths, sus chords and bass notes. */
+  ed.simplify = () => {
+    const names = ed.chordList().map((c) => c.text);
+    if (!names.length) return ed.set({ status: 'No chords found yet.' });
+    const count = names.filter((n) => simplifyChord(n) !== n).length;
+    if (!count) return ed.set({ status: 'The chords are already as simple as they get.' });
+    const status = `Simplified ${count} chord${count === 1 ? '' : 's'}. Undo brings them back.`;
+    if (state().write) return ed.setWrite({ text: mapChords(state().write.text, simplifyChord) }, status);
+    rewriteChords(simplifyChord, () => status);
   };
 
   // Capo: the chord shapes drop by `fret` semitones and a "Capo N" note is added.

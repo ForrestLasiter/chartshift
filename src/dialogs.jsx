@@ -5,7 +5,7 @@ import { library, writeClipboardText } from './lib/platform.js';
 import { PAPERS, defaultChoice, describeSheet, nearestPaper, pageSizes, placeOnSheet, planPrint } from './lib/printPlan.js';
 import { Icon } from './icons.jsx';
 import { IconButton, Menu, TabPanel, Tabs } from './ui.jsx';
-import { SORTS, allTags, gatherInfo, searchSongs, setlistText, sortSongs } from './lib/songInfo.js';
+import { SORTS, allTags, gatherInfo, searchSongs, setlistLength, setlistText, songsIn, sortSongs } from './lib/songInfo.js';
 import { getPref, setPref } from './lib/prefs.js';
 import { keyName, parseKey } from './lib/chords.js';
 import { KeySelect, TIMES } from './WriteTab.jsx';
@@ -188,12 +188,14 @@ function shiftLabel(shift, key) {
 }
 const SHIFTS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6];
 
-// A setlist's songs in playing order. Rows are dragged by their handle, or
+const SERVICE_ITEMS = ['Welcome', 'Announcements', 'Prayer', 'Reading', 'Offering', 'Communion', 'Sermon', 'Benediction'];
+
+// A setlist's songs in playing order, with the other parts of the service among them. Rows are dragged by their handle, or
 // moved with the arrow buttons.
 function SetlistSongs({ setlist, known, infos, onChange }) {
   const [drag, setDrag] = useState(null); // { from, over }
   const rows = setlist.songs.map((name, i) => ({ name, shift: 0, note: '', ...setlist.extras?.[i] }));
-  const save = (next) => onChange(next.map((r) => r.name), next.map(({ shift, note }) => ({ shift, note })));
+  const save = (next) => onChange(next.map((r) => r.name), next.map(({ shift, note, item, minutes }) => ({ shift, note, item, minutes })));
   const move = (from, to) => { const next = rows.slice(); next.splice(to, 0, ...next.splice(from, 1)); save(next); };
   const patch = (i, change) => save(rows.map((r, j) => (j === i ? { ...r, ...change } : r)));
   const drop = () => { if (drag && drag.over != null && drag.over !== drag.from) move(drag.from, drag.over); setDrag(null); };
@@ -206,12 +208,20 @@ function SetlistSongs({ setlist, known, infos, onChange }) {
           <span className="grip" draggable title="Drag to change the order" aria-hidden="true"
             onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-chartshift-row', String(i)); e.dataTransfer.setDragImage(e.target.closest('li'), 12, 12); setDrag({ from: i, over: null }); }}
             onDragEnd={() => setDrag(null)}><Icon name="grip" /></span>
-          <span className="name">{i + 1}. {row.name}{!known.has(row.name) && <em className="error"> (missing from the library)</em>}</span>
-          <select value={row.shift} aria-label={`Key to play ${row.name} in`} title="The key to play it in, in this setlist only" onChange={(e) => patch(i, { shift: Number(e.target.value) })}>
+          {row.item ? (
+            <label className="name item-name"><span aria-hidden="true">{i + 1}.</span>
+              <input key={row.name} type="text" defaultValue={row.name} maxLength={120} aria-label={`Name of item ${i + 1}, not a song`}
+                onBlur={(e) => { const name = e.target.value.trim(); if (!name) e.target.value = row.name; else if (name !== row.name) patch(i, { name }); }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
+            </label>
+          ) : <span className="name">{i + 1}. {row.name}{!known.has(row.name) && <em className="error"> (missing from the library)</em>}</span>}
+          {!row.item && <select value={row.shift} aria-label={`Key to play ${row.name} in`} title="The key to play it in, in this setlist only" onChange={(e) => patch(i, { shift: Number(e.target.value) })}>
             {(SHIFTS.includes(row.shift) ? SHIFTS : [...SHIFTS, row.shift]).map((n) => <option key={n} value={n}>{shiftLabel(n, infos.get(row.name)?.key)}</option>)}
-          </select>
+          </select>}
           <input key={row.note} type="text" className="note-field" defaultValue={row.note} maxLength={200} placeholder="Note" aria-label={`Note for ${row.name}, shown in Perform mode`}
             onBlur={(e) => { if (e.target.value !== row.note) patch(i, { note: e.target.value }); }} onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} />
+          <label className="minutes"><input key={row.minutes || ''} type="number" min="1" max="180" step="1" defaultValue={row.minutes || ''} placeholder="–" aria-label={`Minutes for ${row.name}`}
+            onBlur={(e) => { const n = Math.round(Number(e.target.value)); const minutes = n > 0 ? Math.min(180, n) : undefined; e.target.value = minutes || ''; if (minutes !== row.minutes) patch(i, { minutes }); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.target.blur(); }} /><span aria-hidden="true">min</span></label>
           <span className="cluster">
             <IconButton icon="arrowUp" label={`Move ${row.name} earlier`} disabled={i === 0} onClick={() => move(i, i - 1)} />
             <IconButton icon="arrowDown" label={`Move ${row.name} later`} disabled={i === rows.length - 1} onClick={() => move(i, i + 1)} />
@@ -224,20 +234,23 @@ function SetlistSongs({ setlist, known, infos, onChange }) {
 }
 
 // Songs to add to a setlist: type to narrow the list, Enter adds the first.
-function AddSongs({ songs, infos, starred, setlist, onAdd }) {
+function AddSongs({ songs, infos, starred, setlist, onAdd, onAddItem }) {
   const [query, setQuery] = useState('');
   const rows = sortSongs(searchSongs(songs, infos, query), 'name', starred);
   const add = (name) => { onAdd(name); setQuery(''); };
   return (
     <div className="add-songs" role="group" aria-label="Add songs to the setlist">
-      <label className="field">Add songs
+      <div className="row bottom">
+      <label className="field grow">Add songs
         <input type="search" value={query} placeholder="Type a title, writer, tag or a line of the words; Enter adds the first" onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && query.trim() && rows.length) { e.preventDefault(); add(rows[0].song.name); } }} />
       </label>
+      <Menu label="Add something that is not a song" icon="plus" text="Add item" items={[...SERVICE_ITEMS, 'Something else'].map((name) => ({ label: name, onSelect: () => onAddItem(name) }))} />
+      </div>
       {rows.length ? (
         <ul>
           {rows.map(({ song, info, found }) => {
-            const times = setlist.songs.filter((n) => n === song.name).length;
+            const times = songsIn(setlist).filter((n) => n === song.name).length;
             return (
               <li key={song.name}>
                 <button type="button" aria-label={`Add ${song.name}${times ? ', already in the setlist' : ''}`} onClick={() => add(song.name)}>
@@ -314,6 +327,7 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
   });
   const saveSetlist = guard(async (name, list, extras) => { await library.saveSetlist(name, list, extras); });
   const addTo = (s, name) => { saveSetlist(s.name, [...s.songs, name], [...s.songs.map((_, i) => s.extras?.[i] || null), null]); say(`Added “${name}” to ${s.name}.`); };
+  const addItem = (s, name) => { saveSetlist(s.name, [...s.songs, name], [...s.songs.map((_, i) => s.extras?.[i] || null), { item: true }]); say(`Added “${name}” to ${s.name}. Click its name to change it.`); };
   const createSetlist = guard(async (e) => {
     e.preventDefault();
     const name = newSetlist.trim();
@@ -446,7 +460,7 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                   <div className="row bottom">
                     <label className="field grow">Setlist
                       <select value={setlist.name} onChange={(e) => setCurrent(e.target.value)}>
-                        {data.setlists.map((s) => <option key={s.name} value={s.name}>{s.name} ({s.songs.length})</option>)}
+                        {data.setlists.map((s) => <option key={s.name} value={s.name}>{s.name} ({songsIn(s).length})</option>)}
                       </select>
                     </label>
                     <button type="button" className="btn outline" onClick={() => setNaming('rename')}><Icon name="edit" />Rename…</button>
@@ -456,14 +470,15 @@ export function LibraryDialog({ onClose, onOpenSong, onRenamed, onSetlistPdf, on
                 {setlist.songs.length
                   ? <SetlistSongs setlist={setlist} known={known} infos={infos} onChange={(names, extras) => saveSetlist(setlist.name, names, extras)} />
                   : <p className="empty">This setlist is empty. Add songs below, in the order you will play them.</p>}
-                <AddSongs songs={data.songs} infos={infos} starred={starred} setlist={setlist} onAdd={(name) => addTo(setlist, name)} />
+                {setlist.songs.length > 0 && <p className="setlist-length">{setlistLength(setlist)}</p>}
+                <AddSongs songs={data.songs} infos={infos} starred={starred} setlist={setlist} onAdd={(name) => addTo(setlist, name)} onAddItem={(name) => addItem(setlist, name)} />
                 <div className="row end wrap">
                   <button type="button" className="btn danger" onClick={() => removeSetlist(setlist.name)}>Delete setlist</button>
                   <span className="grow" />
                   <button type="button" className="btn outline" disabled={!setlist.songs.length} title="Copy the order, keys and notes, to paste into a message" onClick={async () => { await writeClipboardText(setlistText(setlist, infos)); say(`Copied “${setlist.name}” as text. Paste it into a message.`); }}><Icon name="copy" />Copy as text</button>
-                  <button type="button" className="btn outline" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPrint(setlist)}><Icon name="print" />Print setlist</button>
-                  <button type="button" className="btn outline" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onSetlistPdf(setlist)}><Icon name="pdf" />Save as one PDF</button>
-                  <button type="button" className="btn primary" disabled={!setlist.songs.some((n) => known.has(n))} onClick={() => onPerform(setlist)}><Icon name="play" />Perform</button>
+                  <button type="button" className="btn outline" disabled={!songsIn(setlist).some((n) => known.has(n))} onClick={() => onSetlistPrint(setlist)}><Icon name="print" />Print setlist</button>
+                  <button type="button" className="btn outline" disabled={!songsIn(setlist).some((n) => known.has(n))} onClick={() => onSetlistPdf(setlist)}><Icon name="pdf" />Save as one PDF</button>
+                  <button type="button" className="btn primary" disabled={!songsIn(setlist).some((n) => known.has(n))} onClick={() => onPerform(setlist)}><Icon name="play" />Perform</button>
                 </div>
               </>
             ) : <p className="empty">No setlists yet. Create one above, then add songs to it.</p>}

@@ -125,7 +125,7 @@ function memoryLibrary() {
       songs.set(to, songs.get(from));
       songs.delete(from);
       if (tags.has(from)) { tags.set(to, tags.get(from)); tags.delete(from); }
-      for (const [name, list] of setlists) setlists.set(name, { ...list, songs: list.songs.map((s) => (s === from ? to : s)) });
+      for (const [name, list] of setlists) setlists.set(name, { ...list, songs: list.songs.map((s, i) => (s === from && !list.extras?.[i]?.item ? to : s)) });
       return to;
     },
     saveSetlist: async (name, songs, extras) => { setlists.set(name, { songs: songs.slice(), ...(extras ? { extras } : null) }); return name; },

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadProject } from './lib/project.js';
 import { renderPageCanvas } from './lib/render.js';
-import { describeSong } from './lib/songInfo.js';
+import { describeSong, setlistLength, songsIn } from './lib/songInfo.js';
 import { library } from './lib/platform.js';
 import { Icon, Logo } from './icons.jsx';
 
@@ -60,7 +60,7 @@ export function HomeView({ refresh, onAction, onOpenSong, onSample, onPerform })
     return () => { off = true; };
   }, [refresh]);
   const recent = data.songs.slice().sort((a, b) => b.modified - a.modified).slice(0, RECENT);
-  const setlists = data.setlists.filter((s) => s.songs.length).slice(0, 6);
+  const setlists = data.setlists.filter((s) => songsIn(s).length).slice(0, 6);
   return (
     <div className="home">
       <div className="home-head">
@@ -90,9 +90,9 @@ export function HomeView({ refresh, onAction, onOpenSong, onSample, onPerform })
           <ul className="setlist-cards">
             {setlists.map((s) => (
               <li key={s.name}>
-                <button type="button" className="setlist-card" onClick={() => onPerform(s)} aria-label={`Perform setlist ${s.name}, ${s.songs.length} songs`}>
+                <button type="button" className="setlist-card" onClick={() => onPerform(s)} aria-label={`Perform setlist ${s.name}, ${setlistLength(s)}`}>
                   <span className="play"><Icon name="play" /></span>
-                  <span><strong>{s.name}</strong><br /><span className="when">{s.songs.length} song{s.songs.length === 1 ? '' : 's'}: {s.songs.slice(0, 3).join(', ')}{s.songs.length > 3 ? '…' : ''}</span></span>
+                  <span><strong>{s.name}</strong><br /><span className="when">{setlistLength(s)}: {songsIn(s).slice(0, 3).join(', ')}{songsIn(s).length > 3 ? '…' : ''}</span></span>
                 </button>
               </li>
             ))}

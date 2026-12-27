@@ -8,9 +8,10 @@ import { INK_STYLES, inkPiece, simplify } from '../src/lib/ink.js';
 import { validateSong } from '../src/lib/songSchema.js';
 import { beatsPerBar, clampTempo, flatten, songParts, tempoFromTaps, trimmed } from '../src/lib/perform.js';
 import { wordsOnly } from '../src/lib/songtext.js';
-import { allTags, describeSong, searchSongs, setlistText, sortSongs } from '../src/lib/songInfo.js';
+import { allTags, describeSong, searchSongs, setlistLength, setlistText, songsIn, sortSongs } from '../src/lib/songInfo.js';
 import { getPref } from '../src/lib/prefs.js';
 import { findOnPages, pageWords, replaceInSong } from '../src/lib/pageWords.js';
+import { bareChord, simplifyChord } from '../src/lib/chords.js';
 
 const { parseSetlist, formatSetlist, fileFromArgs } = createRequire(import.meta.url)('../electron/safety.cjs');
 const clip = (id, x, y, more = {}) => ({ id, kind: 'clip', x, y, w: 30, h: 10, ...more });
@@ -152,6 +153,24 @@ test('a setlist as text gives the order, the keys it is played in and the notes'
   const infos = new Map([['A', { key: 'G' }], ['B', { key: 'Em' }]]);
   assert.equal(setlistText({ name: 'Sunday', songs: ['A', 'B', 'C'], extras: [{ shift: 2, note: 'softly' }, { shift: -5, note: '' }, null] }, infos), 'Sunday\n\n1. A (A) - softly\n2. B (Bm)\n3. C');
   assert.equal(setlistText({ name: 'S', songs: ['A'] }), 'S\n\n1. A');
+});
+
+test('a setlist can hold parts of the service that are not songs, and times', () => {
+  const extras = [{ item: true, shift: 3, minutes: 5 }, { minutes: 4.5 }, { minutes: 58 }, { minutes: 999, item: 'yes' }];
+  const set = { name: 'S', ...parseSetlist(formatSetlist(['Prayer', 'A', 'B', 'C'], extras)) };
+  assert.deepEqual(set.extras, [{ shift: 0, note: '', item: true, minutes: 5 }, { shift: 0, note: '' }, { shift: 0, note: '', minutes: 58 }, { shift: 0, note: '' }]);
+  assert.deepEqual(songsIn(set), ['A', 'B', 'C']);
+  assert.equal(setlistLength(set), '3 songs · about 1 hour 3 minutes, with 2 not timed');
+  assert.equal(setlistLength({ songs: ['A'] }), '1 song');
+  assert.equal(setlistLength({ songs: ['A'], extras: [{ minutes: 60 }] }), '1 song · about 1 hour');
+  assert.equal(setlistText(set, new Map([['Prayer', { key: 'G' }], ['A', { key: 'G' }]])), 'S\n\n1. Prayer, 5 min\n2. A (G)\n3. B, 58 min\n4. C');
+});
+
+test('chords are brought down to the plain chord underneath', () => {
+  const plain = { Cmaj7: 'C', CM7: 'C', C7: 'C', C9: 'C', 'C6/9': 'C', Cadd9: 'C', Csus4: 'C', 'D/F#': 'D', Am7: 'Am', 'Am7/G': 'Am', Amin: 'Am', 'A-7': 'Am', Bdim7: 'Bdim', Bm7b5: 'Bdim', 'C+': 'Caug', E5: 'E5', 'F#m7': 'F#m', Bb: 'Bb', '(G7)': '(G)', Hello: 'Hello', 'N.C.': 'N.C.' };
+  assert.deepEqual(Object.fromEntries(Object.keys(plain).map((c) => [c, simplifyChord(c)])), plain);
+  assert.equal(bareChord('(G/B),'), 'G/B');
+  assert.equal(bareChord('word'), null);
 });
 
 test('tags are counted, and searching finds them', () => {

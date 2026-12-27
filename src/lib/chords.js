@@ -52,6 +52,28 @@ export function parseChord(text) {
   return { lead, tail, root: match[1], quality, bass: match[3] || null };
 }
 
+/**
+ * The plain chord underneath: Cmaj7 -> C, Am7 -> Am, D/F# -> D, Gsus4 -> G.
+ * Diminished, augmented and power chords are kept, being nothing else underneath.
+ */
+export function simplifyChord(text) {
+  const chord = parseChord(text);
+  if (!chord) return text;
+  const q = chord.quality.replace(/[()]/g, '');
+  let plain = '';
+  if (/dim|°|ø|^(m|min|-)7(b|♭)5/.test(q)) plain = 'dim';
+  else if (/aug|^\+/.test(q)) plain = 'aug';
+  else if (/^5|no3|omit3/.test(q)) plain = '5';
+  else if (/^(m|min|-)(?!aj)/.test(q)) plain = 'm';
+  return chord.lead + chord.root + plain + chord.tail;
+}
+
+/** The chord without brackets or commas around it ("(G/B)," -> "G/B"), or null. */
+export function bareChord(text) {
+  const chord = parseChord(text);
+  return chord && chord.root + chord.quality + (chord.bass ? `/${chord.bass}` : '');
+}
+
 export const isChord = (text) => !!parseChord(text);
 
 /** Bar lines, repeat marks and the like: allowed on a chord line without being chords. */

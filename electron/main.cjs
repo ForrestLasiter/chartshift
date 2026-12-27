@@ -129,8 +129,13 @@ function createWindow() {
 listen('dirty', (_e, value) => { dirty = !!value; });
 // Text on the clipboard, for the Paste button (the page itself is not given
 // clipboard access; Ctrl+V needs none).
-handle('clipboard:readText', () => clipboard.readText().slice(0, 2 * 1024 * 1024));
-handle('clipboard:writeText', (_e, text) => { clipboard.writeText(String(text).slice(0, 2 * 1024 * 1024)); });
+// A test run has a clipboard of its own, so it never replaces what someone copied.
+let testClipboard = '';
+handle('clipboard:readText', () => (TESTING ? testClipboard : clipboard.readText()).slice(0, 2 * 1024 * 1024));
+handle('clipboard:writeText', (_e, text) => {
+  const value = String(text).slice(0, 2 * 1024 * 1024);
+  if (TESTING) testClipboard = value; else clipboard.writeText(value);
+});
 // The debug console: what is running, and Chromium's own developer tools.
 handle('debug:info', () => ({
   version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,

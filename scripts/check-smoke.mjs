@@ -264,6 +264,34 @@ const checks = {
     assert.match(capo.key, /^Bb/);
     assert.deepEqual({ ...capo, key: '' }, { key: '', says: 'Capo 3: G shapes', changed: true, stays: '3', back: true });
   },
+  'a setlist holds the rest of the service, its length, and copies as text': () => {
+    const { service } = report.newer;
+    assert.deepEqual(service.item, ['Newer check', { shift: 0, note: '', item: true }]);
+    assert.equal(service.minutes, 5);
+    assert.equal(service.length, '3 songs · about 5 minutes, with 3 not timed');
+    assert.equal(service.unnamed, 0);
+    assert.match(service.text, /^Week after\n\n1\. Newer check \(Bb\), 5 min - Softly\n2\. Not there\n3\. Newer check \(Ab\)\n4\. Newer check$/);
+    assert.deepEqual(service.card, ['Newer check', 1, '–']);
+  },
+  'finger shapes are drawn, and chords are made plain and brought back': () => {
+    const { shapes, simple } = report.newer;
+    assert.ok(shapes.drawn >= 3);
+    assert.match(shapes.first, /frets from the lowest string/);
+    assert.equal(shapes.unnamed, 0);
+    assert.equal(simple.typed, '[C]Hello [Am]there [G]my [Bdim]friend');
+    assert.equal(simple.undone, '[Cmaj7]Hello [Am7]there [G/B]my [Bdim]friend');
+    assert.match(simple.words, /Hello there my friend/);
+    assert.equal(simple.chart, true);
+    assert.equal(simple.dialog[0], simple.dialog[1]);
+    assert.equal(simple.dialog[2], 0);
+  },
+  'tags and running orders survive a zip and a move to another folder': () => {
+    const { before, imported, folder } = report.moved;
+    assert.deepEqual(before.tags, ['Christmas', 'slow']);
+    assert.equal(before.item.item, true);
+    assert.deepEqual(imported, before);
+    assert.deepEqual(folder, before);
+  },
   'the words can be printed without the chords': () => {
     assert.equal(report.newer.wordsSheet[0], 'Print preview');
     assert.ok(report.newer.wordsSheet[1] >= 1);

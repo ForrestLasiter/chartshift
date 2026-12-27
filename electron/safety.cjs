@@ -114,15 +114,19 @@ function parseSetlist(text) {
     songs.push(s.slice(0, 120));
     extras.push(cleanExtra(Array.isArray(data.extras) ? data.extras[i] : null));
   });
-  return extras.some((x) => x.shift || x.note) ? { songs, extras } : { songs };
+  return extras.some((x) => x.shift || x.note || x.item || x.minutes) ? { songs, extras } : { songs };
 }
 
-// What a setlist says about one of its songs: half steps to play it up or
-// down, and a note. Kept beside the plain list of names, so a version of
+// What a setlist says about one of its rows: half steps to play it up or
+// down, a note, how many minutes it takes, and whether it is not a song at all
+// but another part of the service (`item`: Prayer, Sermon…). Kept beside the plain list of names, so a version of
 // ChartShift that does not know about them still reads the setlist.
 function cleanExtra(extra) {
   const shift = Number.isInteger(extra?.shift) && Math.abs(extra.shift) <= 11 ? extra.shift : 0;
-  return { shift, note: typeof extra?.note === 'string' ? extra.note.slice(0, 200) : '' };
+  const clean = { shift, note: typeof extra?.note === 'string' ? extra.note.slice(0, 200) : '' };
+  if (extra?.item === true) { clean.item = true; clean.shift = 0; }
+  if (Number.isInteger(extra?.minutes) && extra.minutes > 0 && extra.minutes <= 180) clean.minutes = extra.minutes;
+  return clean;
 }
 
 /** The text of a setlist file. */

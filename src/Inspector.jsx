@@ -79,7 +79,7 @@ function Sections({ editor, state }) {
   );
 }
 
-function Chords({ editor, state, onReadText, onReview, onRescan, onReadMusic }) {
+function Chords({ editor, state, onShapes, onReadText, onReview, onRescan, onReadMusic }) {
   const written = !!state.write;
   const chords = editor.chordList();
   const key = editor.songKey();
@@ -123,6 +123,7 @@ function Chords({ editor, state, onReadText, onReview, onRescan, onReadMusic }) 
         <button type="button" className="btn outline block" onClick={onReview} disabled={none} title="See every chord, correct what was read, or change chords on the page one by one">Check the chords…</button>
         <button type="button" className="btn outline block" onClick={editor.selectChords} disabled={none} title="Selects every chord on every page, so you can make them bold, bigger or another colour at once">Select all chords</button>
         {!none && <p className="muted">Then change their style with the text tools above the page{written ? '' : ' (chords from a scan are re-typed so they can change)'}.</p>}
+        <button type="button" className="btn outline block" onClick={onShapes} disabled={none} title="Where to put your fingers for each chord in this song, on guitar or ukulele">Chord shapes…</button>
         {!written && (
           <>
             <button type="button" className="btn outline block" onClick={onReadMusic}><Icon name="music" />Read sheet music…</button>
@@ -168,6 +169,7 @@ function Chords({ editor, state, onReadText, onReview, onRescan, onReadMusic }) 
               </select>
             </label>
             <button type="button" className="btn outline block" disabled={none} onClick={editor.nashville}>Change to Nashville numbers</button>
+            <button type="button" className="btn outline block" disabled={none} onClick={editor.simplify} title="Plain major and minor chords: C for Cmaj7, D for D/F#">Simplify the chords</button>
             {!written && <div className="row bottom">
               <label className="field grow">Selected piece is the chord
                 <input type="text" value={mark} onChange={(e) => setMark(e.target.value)} placeholder="e.g. Em7" maxLength={16} spellCheck={false} />
@@ -211,7 +213,7 @@ function PageTools({ editor, onPdf, onPrint, onChordPro }) {
   );
 }
 
-export function Inspector({ editor, state, tab, onTab, onReadText, onReview, onRescan, onPdf, onPrint, onChordPro, onConvert, onReadMusic }) {
+export function Inspector({ editor, state, tab, onTab, onReadText, onReview, onRescan, onPdf, onPrint, onChordPro, onConvert, onReadMusic, onShapes }) {
   return (
     <aside className={`inspector${tab === 'write' && state.write ? ' wide' : ''}`} aria-label="Song tools">
       <h2 className="sr-only">Song tools</h2>
@@ -219,7 +221,7 @@ export function Inspector({ editor, state, tab, onTab, onReadText, onReview, onR
       <TabPanel prefix={PREFIX} id={tab} className="inspector-body">
         {tab === 'write' && <WriteTab editor={editor} state={state} onConvert={onConvert} />}
         {tab === 'sections' && (state.write ? <StructureList editor={editor} state={state} /> : <Sections editor={editor} state={state} />)}
-        {tab === 'chords' && <Chords editor={editor} state={state} onReadText={onReadText} onReview={onReview} onRescan={onRescan} onReadMusic={onReadMusic} />}
+        {tab === 'chords' && <Chords editor={editor} state={state} onShapes={onShapes} onReadText={onReadText} onReview={onReview} onRescan={onRescan} onReadMusic={onReadMusic} />}
         {tab === 'page' && <PageTools editor={editor} onPdf={onPdf} onPrint={onPrint} onChordPro={onChordPro} />}
       </TabPanel>
     </aside>
